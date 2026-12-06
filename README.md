@@ -10,7 +10,7 @@ Status: early. See [docs/PLAN.md](docs/PLAN.md) for what is not built yet.
 
 ## Requirements
 
-- macOS with [Lima](https://lima-vm.io) 2.0 or later (`brew install lima`).
+- macOS with [Lima](https://lima-vm.io) (`brew install lima`).
 - Nothing else on the host: no Docker, Node, glab or language runtimes.
 
 ## Install
@@ -20,44 +20,23 @@ git clone https://github.com/hrpatel/kancha.git
 ln -s "$PWD/kancha/vm" ~/.local/bin/vm
 ```
 
-`~/.local/bin` must be on `PATH`. `vm` resolves its own symlink to find `base.yaml`.
+`~/.local/bin` must be on `PATH`. `vm` resolves its own symlink to find `base.yaml`. Run `vm help`
+for the commands.
 
 ## Sets
 
 A set is a Lima YAML file named after the VM it creates, in `~/.config/kancha/sets/<name>.yaml`
-(override the directory with `KANCHA_SETS`). Sets are private: keep them out of this repo and out
-of the repos they clone.
-
-```yaml
-cpus: 2
-memory: 4GiB
-disk: 40GiB
-```
+(override the directory with `KANCHA_SETS`). Start from
+[examples/sets/example.yaml](examples/sets/example.yaml). Sets are private: keep them out of this
+repo and out of the repos they clone.
 
 `vm up` merges the set over this repo's `base.yaml`, so a set must not have its own `base:` key.
 `disk` is a ceiling; the disk image is sparse and grows as the VM uses it.
 
-Lima copies the merged config when it creates the VM. Later edits to the set or to `base.yaml`
-apply only to a new VM; `vm up` warns when they have drifted.
-
-## Commands
-
-| Command | Does |
-|---|---|
-| `vm up <set>` | Create the VM if missing, otherwise start it |
-| `vm down <set>` | Stop the VM |
-| `vm restart <set>` | Stop the VM, then start it |
-| `vm delete <set>` | Delete the VM and its disk, after you type the set name |
-| `vm ssh <set> [command]` | Open a shell in the VM's home, or run a command there |
-| `vm status <set>` | Show the VM's state and resources |
-| `vm ls` | List sets and their VM state |
+Lima copies the merged config when it creates the VM. Later edits to the set, `base.yaml` or
+`provision/` apply only to a new VM; `vm up` warns when the set or `base.yaml` has drifted.
 
 Check a VM with `test/smoke.sh <set>`.
-
-## What the VM has
-
-Ubuntu 26.04 with Docker Engine and Compose, git, build tools, ripgrep, fd, jq, mise, glab, gh and
-the Claude Code CLI. Provisioning runs on every boot and skips what is already installed.
 
 ## Design
 
@@ -70,9 +49,11 @@ the Claude Code CLI. Provisioning runs on every boot and skips what is already i
   touching the host's Docker socket.
 - **Rootful Docker, user in the `docker` group.** That is root inside the VM, which is the
   sandbox boundary. Lima's own containerd is disabled so it does not run beside Docker.
-- **Pinned image.** `base.yaml` uses Lima's image-only `ubuntu-26.04` fragment, not the full
-  template, which would bring back default mounts, and not `ubuntu-lts`, which moves with Lima
-  upgrades.
+- **Pinned image.** `base.yaml` uses Lima's image-only Ubuntu fragment for one release, not the
+  full template, which would bring back default mounts, and not `ubuntu-lts`, which moves with
+  Lima upgrades.
+- **Idempotent provisioning.** Lima reruns the provision scripts on every boot, so each step skips
+  what is already installed.
 
 ## Licence
 
