@@ -18,16 +18,21 @@ die() {
   exit 1
 }
 
+warn() {
+  echo "vm: $*" >&2
+}
+
 usage() {
   cat >&2 <<EOF
 usage: vm <command> [set]
 
-  up <set>                 create or start the set's VM
+  up <set>                 create or start the set's VM, log in, clone and set up its repos
   down <set>               stop the set's VM
   restart <set>            stop the set's VM, then start it
   delete <set>             delete the set's VM after you type its name
+  token <set>              replace the VM's forge tokens
   ssh <set> [command...]   open a shell in the VM, or run a command
-  status <set>             show the VM's state and resources
+  status <set>             show the VM's state, resources and token expiry
   ls                       list sets and their VM state
 
 Sets are read from \$KANCHA_SETS (default ~/.config/kancha/sets).
@@ -52,11 +57,140 @@ state() {
   limactl list --format '{{.Status}}' "$1" 2>/dev/null || true
 }
 
+require_running() {
+  set_file "$1" >/dev/null
+  [ "$(state "$1")" = Running ] || die "$1 is not running; run 'vm up $1'"
+}
+
+vm_home() {
+  home=$(limactl list --format '{{.Config.User.Home}}' "$1")
+  [ -n "$home" ] || die "could not find the home directory of $1"
+  echo "$home"
+}
+
+in_vm_io() {
+  target=$1
+  shift
+  limactl shell --workdir "$(vm_home "$target")" "$target" bash -lc "$*"
+}
+
+in_vm() {
+  in_vm_io "$@" </dev/null
+}
+
+repos() {
+  for url in $(in_vm "$1" 'cat ~/.config/kancha/repos 2>/dev/null || true'); do
+    case $url in
+      https://*/*) ;;
+      *) die "repo URL must be https://host/path: $url" ;;
+    esac
+    case $url in
+      *[!A-Za-z0-9._/:@-]*) die "unexpected characters in repo URL: $url" ;;
+    esac
+    echo "$url"
+  done
+}
+
+url_host() {
+  h=${1#https://}
+  echo "${h%%/*}"
+}
+
+url_repo() {
+  r=${1##*/}
+  echo "${r%.git}"
+}
+
+hosts() {
+  for url in $1; do
+    url_host "$url"
+  done | sort -u
+}
+
+forge() {
+  if [ "$1" = github.com ]; then echo gh; else echo glab; fi
+}
+
+logged_in() {
+  in_vm "$1" "$(forge "$2") auth status --hostname $2" >/dev/null 2>&1
+}
+
+read_secret() {
+  printf '%s' "$1" >&2
+  stty -echo
+  trap 'stty echo' EXIT INT TERM
+  read -r secret || secret=
+  stty echo
+  trap - EXIT INT TERM
+  echo >&2
+}
+
+login() {
+  name=$1
+  host=$2
+  if [ "$(forge "$host")" = gh ]; then
+    read_secret "Token for $host (fine-grained PAT, input hidden): "
+  else
+    read_secret "Token for $host (project or group access token, input hidden): "
+  fi
+  if [ -z "$secret" ]; then
+    warn "no token for $host; private repos there will not clone"
+    return
+  fi
+  if [ "$(forge "$host")" = gh ]; then
+    printf '%s\n' "$secret" | in_vm_io "$name" "gh auth login --hostname $host --git-protocol https --with-token && gh auth setup-git --hostname $host"
+  else
+    printf '%s\n' "$secret" | in_vm_io "$name" "glab auth login --hostname $host --git-protocol https --stdin --setup-git-credential-helper"
+  fi
+  secret=
+}
+
+login_hosts() {
+  name=$1
+  force=$2
+  list=$(repos "$name")
+  for host in $(hosts "$list"); do
+    if [ "$(forge "$host")" = glab ]; then
+      count=0
+      for url in $list; do
+        [ "$(url_host "$url")" = "$host" ] && count=$((count + 1))
+      done
+      [ "$count" -gt 1 ] && warn "$count repos on $host share one token; it must be a group access token covering them"
+    fi
+    if [ "$force" = no ] && logged_in "$name" "$host"; then
+      continue
+    fi
+    if [ ! -t 0 ]; then
+      warn "not logged in to $host and no terminal to ask for a token"
+      continue
+    fi
+    login "$name" "$host"
+  done
+}
+
+check_clashes() {
+  dupes=$(for url in $1; do url_repo "$url"; done | sort | uniq -d)
+  [ -z "$dupes" ] || die "repos share a name and would clone to the same folder: $dupes"
+}
+
+clone_and_setup() {
+  name=$1
+  list=$(repos "$name")
+  check_clashes "$list"
+  for url in $list; do
+    dir=$(url_repo "$url")
+    in_vm "$name" "test -d ~/$dir/.git || git clone $url ~/$dir" ||
+      die "could not clone $url; check its token with 'vm token $name'"
+    in_vm "$name" "cd ~/$dir && mise trust --quiet && mise install --quiet && mise run setup" ||
+      die "setup failed in ~/$dir"
+  done
+}
+
 warn_drift() {
   dir=$(limactl list --format '{{.Dir}}' "$1")
   for src in "$2" "$base" "$root"/provision/*; do
     if [ "$src" -nt "$dir/lima.yaml" ]; then
-      echo "vm: $src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply" >&2
+      warn "$src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply"
     fi
   done
 }
@@ -67,18 +201,18 @@ cmd_up() {
   st=$(state "$name")
   if [ -z "$st" ]; then
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
     { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
     limactl create --tty=false --name="$name" "$tmp/$name.yaml"
+    rm -rf "$tmp"
     limactl start --tty=false "$name"
-    return
-  fi
-  warn_drift "$name" "$f"
-  if [ "$st" = Running ]; then
-    echo "vm: $name is already running"
   else
-    limactl start --tty=false "$name"
+    warn_drift "$name" "$f"
+    if [ "$st" != Running ]; then
+      limactl start --tty=false "$name"
+    fi
   fi
+  login_hosts "$name" no
+  clone_and_setup "$name"
 }
 
 cmd_down() {
@@ -110,29 +244,52 @@ cmd_delete() {
   read -r answer || answer=
   [ "$answer" = "$name" ] || die "not deleted"
   limactl delete --force "$name"
+  echo "vm: revoke the tokens $name used, or let them expire"
 }
 
-cmd_ssh() {
+cmd_token() {
   name=$1
-  shift
-  set_file "$name" >/dev/null
-  [ "$(state "$name")" = Running ] || die "$name is not running; run 'vm up $name'"
-  home=$(limactl list --format '{{.Config.User.Home}}' "$name")
-  [ -n "$home" ] || die "could not find the home directory of $name"
-  if [ $# -eq 0 ]; then
-    exec limactl shell --workdir "$home" "$name"
+  require_running "$name"
+  [ -t 0 ] || die "token needs a terminal"
+  login_hosts "$name" yes
+}
+
+expiry() {
+  if [ "$(forge "$2")" = gh ]; then
+    in_vm "$1" "gh api -i --hostname $2 user 2>/dev/null | tr -d '\r' | sed -n 's/^[Gg]ithub-[Aa]uthentication-[Tt]oken-[Ee]xpiration: //p'"
+  else
+    in_vm "$1" "glab api --hostname $2 personal_access_tokens/self 2>/dev/null | jq -r '.expires_at // empty'"
   fi
-  exec limactl shell --workdir "$home" "$name" bash -lc "$*"
 }
 
 cmd_status() {
   name=$1
   set_file "$name" >/dev/null
-  if [ -z "$(state "$name")" ]; then
+  st=$(state "$name")
+  if [ -z "$st" ]; then
     echo "$name has no VM; run 'vm up $name'"
     return
   fi
   limactl list "$name"
+  [ "$st" = Running ] || return 0
+  for host in $(hosts "$(repos "$name")"); do
+    if ! logged_in "$name" "$host"; then
+      echo "$host: not logged in"
+      continue
+    fi
+    exp=$(expiry "$name" "$host" || true)
+    echo "$host: token expires ${exp:-never or unknown}"
+  done
+}
+
+cmd_ssh() {
+  name=$1
+  shift
+  require_running "$name"
+  if [ $# -eq 0 ]; then
+    exec limactl shell --workdir "$(vm_home "$name")" "$name"
+  fi
+  in_vm_io "$name" "$@"
 }
 
 cmd_ls() {
@@ -152,7 +309,7 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | restart | delete | ssh | status)
+  up | down | restart | delete | token | ssh | status)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
     ;;

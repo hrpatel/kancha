@@ -41,10 +41,14 @@ belong in your private set files.
 - Repos own their services (e.g. their own Compose file). The tool only provides Docker Engine.
 
 ### Sets and base.yaml
-- Sets add `param: REPOS` (repo URLs) and `portForwards`; the example set gains both.
-- `base.yaml` clones each repo in `REPOS` if missing, then runs each repo's setup task.
-- A final catch-all `portForwards` rule with `ignore: true`, so only ports a set lists are
-  forwarded. Lima otherwise forwards every listening guest port, including Docker-published ones.
+- Sets list repos as a space-separated `param: REPOS` of `https://` URLs and add `portForwards`.
+  Provisioning writes `REPOS` to `~/.config/kancha/repos` in the VM (Lima rejects unused params).
+- `vm up`, after the VM starts, logs in to each host (below), clones each repo to `~/<repo>` if
+  missing, then runs `mise trust && mise install && mise run setup`. Provisioning cannot clone: it
+  runs before `vm up` can pass a token. `vm up` refuses when two repos share a name.
+- `base.yaml` ends with a catch-all `portForwards` rule (`guestIP: 0.0.0.0`, `proto: any`,
+  `ignore: true`). Lima puts a set's rules before the base's and uses the first match, so only
+  ports a set lists are forwarded.
 
 ```yaml
 param:
@@ -62,17 +66,23 @@ portForwards:
   and `vm reset`, or use an `ssh -L` tunnel.
 
 ### Credentials
-- **Git:** a GitLab project access token per repo (Developer role, `api` + `write_repository`,
+- **Forge by host:** `github.com` repos use gh; every other host uses glab. GitHub tokens are
+  fine-grained PATs limited to the set's repos (Contents and Pull requests read/write, 90-day expiry
+  or less), with a ruleset blocking direct pushes to `main`.
+- **Login:** one hidden prompt per host not yet logged in, piped into
+  `gh auth login --with-token` + `gh auth setup-git`, or
+  `glab auth login --stdin --git-protocol https --setup-git-credential-helper`. Empty input skips
+  the host. Tokens are never stored on the host.
+- **GitLab:** a GitLab project access token per repo (Developer role, `api` + `write_repository`,
   90-day expiry or less). Pushes branches and opens MRs as a bot; protected `main` means only a
   human merges. Personal token only where you lack Maintainer, and note the wider scope.
 - Created by you in the GitLab UI. `vm up` reads it with `read -s` and pipes it over stdin to
   `glab auth login` **inside the VM**. Never in argv, never written on the host, never in a set
   file. The host needs no glab and its config is untouched.
-- **Rotation:** `vm token <set>` reruns the same prompt and overwrites the stored token without
-  touching the VM otherwise; `vm up`'s first-run prompt and `vm token` share one function.
-  `vm status` shows the token's expiry (`glab api personal_access_tokens/self`).
+- **Rotation:** `vm token <set>` reruns the prompt for every host. `vm status` shows each token's
+  expiry (`glab api personal_access_tokens/self`, or GitHub's token-expiration response header).
 - **Multi-repo sets on one GitLab host.** glab and git's default credential store hold one token
-  per host, so per-project tokens collide. Use a group access token (same role and scopes) only when
+  per host, so per-project tokens collide; `vm up` warns. Use a group access token (same role and scopes) only when
   the group contains just the set's repos; otherwise per-path git credentials
   (`credential.useHttpPath=true`) with glab acting on one primary repo. Build this only when a real
   multi-repo set exists; one-repo sets use a project token.
@@ -126,7 +136,7 @@ Each layer ships on its own with a check that proves it. Layer 4 needs the first
 
 | # | Layer | Done when |
 |---|---|---|
-| 4 | Port forwards + catch-all ignore, credential prompt + `vm token`, clone, `mise run setup` | App reachable on its host port; host DB port refuses; repo tests pass in the VM; the bot pushes a branch and opens an MR; a push to `main` is rejected; `vm token` replaces the token and `vm status` shows its expiry |
+| 4 | Port forwards + catch-all ignore, credential prompt + `vm token`, clone, `mise run setup` | Tested on a set of kancha itself. `test/smoke.sh`: a forwarded guest port answers on its host port, guest 5432 is refused on the host, login, clone and `mise run test` pass. `test/forge.sh`: the bot pushes a branch, opens and closes a PR, and a push to `main` is rejected. `vm token` replaces the token and `vm status` shows its expiry. The GitLab path is built but unverified until a GitLab set exists |
 | 5 | Claude config + set memory copy; auto mode default | Config and set memory present, other projects absent; host `~/.claude` checksums unchanged |
 | 6 | `vm zed` / `vm code`; `Include` consent | Both editors open the clone; consent flow tested against a temporary `HOME` |
 | 7 | `vm reset`, repo guard on `reset` and `delete`, `--force` | Dirty, stashed and unpushed repos each block reset and delete; `--force` requires the typed name |
@@ -141,11 +151,9 @@ their checks to `test/smoke.sh`, run against a real VM; mocking Lima would test 
 
 ## To confirm during implementation
 
-- `glab auth login` non-interactive flags (`--stdin`, hostname, git protocol) and wiring glab as
-  git's credential helper.
+- Git author identity for the agent's commits inside the VM.
+
 - The Claude Code `settings.json` key for a default permission mode of auto.
-- `portForwards` merge order between a set and `base.yaml`; the catch-all ignore must come last.
-  If it cannot, it moves into each set file.
 - Whether copied `plugins/` metadata holds absolute host paths (`/Users/<you>/...`) that break
   under the VM's home directory; if so, rewrite paths on copy or reinstall plugins in the VM.
 - Copy mechanism for the Claude config (`limactl copy` vs `rsync` over the Lima SSH config).

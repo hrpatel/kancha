@@ -1,0 +1,8 @@
+[tools]
+shellcheck = "0.11.0"
+
+[tasks.setup]
+run = "true"
+
+[tasks.test]
+run = "shellcheck vm test/*.sh provision/*.sh"
