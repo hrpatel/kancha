@@ -1,0 +1,138 @@
+#!/bin/sh
+set -eu
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")" && pwd)
+base=$root/base.yaml
+sets=${KANCHA_SETS:-$HOME/.config/kancha/sets}
+
+die() {
+  echo "vm: $*" >&2
+  exit 1
+}
+
+usage() {
+  cat >&2 <<EOF
+usage: vm <command> [set]
+
+  up <set>                 create or start the set's VM
+  down <set>               stop the set's VM
+  ssh <set> [command...]   open a shell in the VM, or run a command
+  status <set>             show the VM's state and resources
+  ls                       list sets and their VM state
+
+Sets are read from \$KANCHA_SETS (default ~/.config/kancha/sets).
+EOF
+  exit 2
+}
+
+check_name() {
+  case $1 in
+    "" | -* | *[!A-Za-z0-9._-]*) die "invalid set name: $1" ;;
+  esac
+}
+
+set_file() {
+  check_name "$1"
+  f=$sets/$1.yaml
+  [ -f "$f" ] || die "no set file: $f"
+  echo "$f"
+}
+
+state() {
+  limactl list --format '{{.Status}}' "$1" 2>/dev/null || true
+}
+
+warn_drift() {
+  dir=$(limactl list --format '{{.Dir}}' "$1")
+  for src in "$2" "$base"; do
+    if [ "$src" -nt "$dir/lima.yaml" ]; then
+      echo "vm: $src changed since $1 was created; run 'vm reset $1' to apply" >&2
+    fi
+  done
+}
+
+cmd_up() {
+  name=$1
+  f=$(set_file "$name")
+  st=$(state "$name")
+  if [ -z "$st" ]; then
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
+    limactl create --tty=false --name="$name" "$tmp/$name.yaml"
+    limactl start --tty=false "$name"
+    return
+  fi
+  warn_drift "$name" "$f"
+  if [ "$st" = Running ]; then
+    echo "vm: $name is already running"
+  else
+    limactl start --tty=false "$name"
+  fi
+}
+
+cmd_down() {
+  name=$1
+  set_file "$name" >/dev/null
+  case $(state "$name") in
+    "") die "$name has no VM" ;;
+    Running) limactl stop "$name" ;;
+    *) echo "vm: $name is not running" ;;
+  esac
+}
+
+cmd_ssh() {
+  name=$1
+  shift
+  set_file "$name" >/dev/null
+  [ "$(state "$name")" = Running ] || die "$name is not running; run 'vm up $name'"
+  home=$(limactl list --format '{{.Config.User.Home}}' "$name")
+  [ -n "$home" ] || die "could not find the home directory of $name"
+  if [ $# -eq 0 ]; then
+    exec limactl shell --workdir "$home" "$name"
+  fi
+  exec limactl shell --workdir "$home" "$name" bash -lc "$*"
+}
+
+cmd_status() {
+  name=$1
+  set_file "$name" >/dev/null
+  if [ -z "$(state "$name")" ]; then
+    echo "$name has no VM; run 'vm up $name'"
+    return
+  fi
+  limactl list "$name"
+}
+
+cmd_ls() {
+  [ -d "$sets" ] || die "no sets directory: $sets"
+  printf '%-24s %s\n' SET STATUS
+  for f in "$sets"/*.yaml; do
+    [ -e "$f" ] || continue
+    name=$(basename "$f" .yaml)
+    st=$(state "$name")
+    printf '%-24s %s\n' "$name" "${st:--}"
+  done
+}
+
+command -v limactl >/dev/null 2>&1 || die "limactl not found; install Lima (brew install lima)"
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  ls) cmd_ls ;;
+  up | down | ssh | status)
+    [ $# -ge 1 ] || usage
+    "cmd_$cmd" "$@"
+    ;;
+  help | -h | --help) usage ;;
+  *) die "unknown command: $cmd" ;;
+esac
