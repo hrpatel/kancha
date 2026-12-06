@@ -29,8 +29,8 @@ A set is a Lima YAML file named after the VM it creates, in `~/.config/kancha/se
 of the repos they clone.
 
 ```yaml
-cpus: 4
-memory: 8GiB
+cpus: 2
+memory: 4GiB
 disk: 40GiB
 ```
 
