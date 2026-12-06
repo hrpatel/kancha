@@ -1,6 +1,6 @@
 # kancha plan
 
-What is left to build. Shipped parts move to the [README](../README.md) and leave this file.
+What is left to build. Shipped parts move to the [README](../README.md) (usage) or [DESIGN](DESIGN.md) (rationale) and leave this file.
 
 This file is the plan of record until the repo has an issue tracker; each layer below then becomes
 one issue and this file shrinks away.
