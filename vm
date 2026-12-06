@@ -182,7 +182,7 @@ clone_and_setup() {
     in_vm "$name" "test -d ~/$dir/.git || git clone $url ~/$dir" ||
       die "could not clone $url; check its token with 'vm token $name'"
     if ! in_vm "$name" "test -f ~/$dir/.mise.toml || test -f ~/$dir/mise.toml"; then
-      warn "~/$dir has no .mise.toml; skipping setup"
+      warn "$dir has no .mise.toml; skipping its setup"
       continue
     fi
     in_vm "$name" "cd ~/$dir && mise trust --quiet && mise install --quiet && mise run setup" ||
