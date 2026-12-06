@@ -181,6 +181,10 @@ clone_and_setup() {
     dir=$(url_repo "$url")
     in_vm "$name" "test -d ~/$dir/.git || git clone $url ~/$dir" ||
       die "could not clone $url; check its token with 'vm token $name'"
+    if ! in_vm "$name" "test -f ~/$dir/.mise.toml || test -f ~/$dir/mise.toml"; then
+      warn "~/$dir has no .mise.toml; skipping setup"
+      continue
+    fi
     in_vm "$name" "cd ~/$dir && mise trust --quiet && mise install --quiet && mise run setup" ||
       die "setup failed in ~/$dir"
   done
@@ -204,11 +208,13 @@ cmd_up() {
     { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
     limactl create --tty=false --name="$name" "$tmp/$name.yaml"
     rm -rf "$tmp"
-    limactl start --tty=false "$name"
+    limactl start --tty=false --progress "$name"
+    dir=$(limactl list --format '{{.Dir}}' "$name")
+    ssh -F "$dir/ssh.config" -O exit "lima-$name" >/dev/null 2>&1 || true
   else
     warn_drift "$name" "$f"
     if [ "$st" != Running ]; then
-      limactl start --tty=false "$name"
+      limactl start --tty=false --progress "$name"
     fi
   fi
   login_hosts "$name" no

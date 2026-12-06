@@ -5,6 +5,7 @@ if ! command -v claude >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/claude" ]; th
   curl -fsSL https://claude.ai/install.sh | bash
 fi
 mkdir -p "$HOME/.config/kancha"
-for repo in {{.Param.REPOS}}; do
+repos="{{.Param.REPOS}}"
+for repo in $repos; do
   echo "$repo"
 done > "$HOME/.config/kancha/repos"
