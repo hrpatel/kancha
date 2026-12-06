@@ -34,7 +34,7 @@ repo and out of the repos they clone.
 `disk` is a ceiling; the disk image is sparse and grows as the VM uses it.
 
 Lima copies the merged config when it creates the VM. Later edits to the set, `base.yaml` or
-`provision/` apply only to a new VM; `vm up` warns when the set or `base.yaml` has drifted.
+`provision/` apply only to a new VM; `vm up` warns when any of them has drifted.
 
 Check a VM with `test/smoke.sh <set>`.
 

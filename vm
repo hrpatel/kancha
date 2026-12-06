@@ -54,9 +54,9 @@ state() {
 
 warn_drift() {
   dir=$(limactl list --format '{{.Dir}}' "$1")
-  for src in "$2" "$base"; do
+  for src in "$2" "$base" "$root"/provision/*; do
     if [ "$src" -nt "$dir/lima.yaml" ]; then
-      echo "vm: $src changed since $1 was created; run 'vm reset $1' to apply" >&2
+      echo "vm: $src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply" >&2
     fi
   done
 }
