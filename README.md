@@ -56,7 +56,7 @@ Check a VM with `test/smoke.sh <set>`.
 
 ## What the VM has
 
-Ubuntu 26.04 with Docker Engine and Compose, git, build tools, ripgrep, fd, jq, mise, glab and
+Ubuntu 26.04 with Docker Engine and Compose, git, build tools, ripgrep, fd, jq, mise, glab, gh and
 the Claude Code CLI. Provisioning runs on every boot and skips what is already installed.
 
 ## Design

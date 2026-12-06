@@ -26,6 +26,7 @@ check "no SSH agent" 'ssh-add -l; test $? -eq 2'
 check "docker run hello-world" 'docker run --rm hello-world'
 check "mise installed" 'mise --version'
 check "glab installed" 'glab --version'
+check "gh installed" 'gh --version'
 check "claude installed" 'claude --version'
 
 exit $fail
