@@ -1,0 +1,47 @@
+# kancha
+
+One Lima VM per **set** of repos, so coding agents run inside a VM with their own narrowly scoped
+credentials while the host stays clean.
+
+*kancha* is Quechua for a walled enclosure or corral, and gave Spanish *cancha* (playing field). A
+fenced place to play, from Peru, home of Lima.
+
+Status: early. See [docs/PLAN.md](docs/PLAN.md) for what is not built yet.
+
+## Requirements
+
+- macOS with [Lima](https://lima-vm.io) (`brew install lima`).
+- Nothing else on the host: no Docker, Node, glab or language runtimes.
+
+## Install
+
+```sh
+git clone https://github.com/hrpatel/kancha.git
+ln -s "$PWD/kancha/vm" ~/.local/bin/vm
+```
+
+`~/.local/bin` must be on `PATH`. `vm` resolves its own symlink to find `base.yaml`. Run `vm help`
+for the commands.
+
+## Sets
+
+A set is a Lima YAML file named after the VM it creates, in `~/.config/kancha/sets/<name>.yaml`
+(override the directory with `KANCHA_SETS`). Start from
+[examples/sets/example.yaml](examples/sets/example.yaml). Sets are private: keep them out of this
+repo and out of the repos they clone.
+
+`vm up` merges the set over this repo's `base.yaml`, so a set must not have its own `base:` key.
+`disk` is a ceiling; the disk image is sparse and grows as the VM uses it.
+
+Lima copies the merged config when it creates the VM. Later edits to the set, `base.yaml` or
+`provision/` apply only to a new VM; `vm up` warns when any of them has drifted.
+
+Check a VM with `test/smoke.sh <set>`.
+
+## Design
+
+See [docs/DESIGN.md](docs/DESIGN.md) for why the sandbox is shaped this way.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

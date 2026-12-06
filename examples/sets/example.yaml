@@ -1,0 +1,3 @@
+cpus: 2
+memory: 4GiB
+disk: 40GiB
