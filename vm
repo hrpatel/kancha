@@ -24,6 +24,8 @@ usage: vm <command> [set]
 
   up <set>                 create or start the set's VM
   down <set>               stop the set's VM
+  restart <set>            stop the set's VM, then start it
+  delete <set>             delete the set's VM after you type its name
   ssh <set> [command...]   open a shell in the VM, or run a command
   status <set>             show the VM's state and resources
   ls                       list sets and their VM state
@@ -89,6 +91,27 @@ cmd_down() {
   esac
 }
 
+cmd_restart() {
+  name=$1
+  set_file "$name" >/dev/null
+  case $(state "$name") in
+    "") die "$name has no VM; run 'vm up $name'" ;;
+    Running) limactl stop "$name" ;;
+  esac
+  cmd_up "$name"
+}
+
+cmd_delete() {
+  name=$1
+  set_file "$name" >/dev/null
+  [ -n "$(state "$name")" ] || die "$name has no VM"
+  [ -t 0 ] || die "delete needs a terminal to confirm"
+  printf "This deletes the VM %s and everything in it. Type '%s' to confirm: " "$name" "$name" >&2
+  read -r answer || answer=
+  [ "$answer" = "$name" ] || die "not deleted"
+  limactl delete --force "$name"
+}
+
 cmd_ssh() {
   name=$1
   shift
@@ -129,7 +152,7 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | ssh | status)
+  up | down | restart | delete | ssh | status)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
     ;;

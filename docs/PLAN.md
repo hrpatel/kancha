@@ -1,13 +1,9 @@
 # kancha plan
 
-A host-side tool that creates one Lima VM per **set** of repos, so coding agents run inside a VM
-with their own narrowly scoped credentials while the host stays clean.
-
-**The name:** *kancha* is Quechua for a walled enclosure or corral, and gave Spanish *cancha*
-(playing field). A fenced place to play, from Peru, home of Lima.
+What is left to build. Shipped parts move to the [README](../README.md) and leave this file.
 
 This file is the plan of record until the repo has an issue tracker; each layer below then becomes
-one issue and this file shrinks to a README.
+one issue and this file shrinks away.
 
 This repo is intended to be public, under the MIT licence (`LICENSE` added with the first push,
 after checking the employer IP policy covers personal tools). Keep internal hostnames, repo URLs and tokens out of it; they
@@ -24,15 +20,6 @@ belong in your private set files.
 
 ---
 
-## Host prerequisites
-
-- Lima (`brew install lima`).
-- Zed with its `zed` CLI on `PATH`, and/or VS Code with the `code` CLI on `PATH` and the
-  Remote - SSH extension (`ms-vscode-remote.remote-ssh`).
-- Nothing else: no Node, glab, Docker or language runtimes on the host.
-- Install `vm` once by hand: `ln -s <path to kancha>/vm ~/.local/bin/vm` (`~/.local/bin` on
-  `PATH`). `vm` never installs itself. It resolves its own symlink to find `base.yaml`.
-
 ## Dropped from the original notes
 
 - **`PROMPT.md` for an AI to generate `lima.yaml` per repo.** Replaced by each repo's `.mise.toml`
@@ -46,16 +33,6 @@ belong in your private set files.
 
 ## Decisions
 
-### Isolation model
-- **One VM equals one credential scope.** A set is the repos you would trust the same agent with.
-  A set of one is the default. Different trust levels mean separate VMs.
-- **Clone inside the VM; never mount.** `mounts: []` explicitly (Lima mounts `~` read-only by
-  default). A writable mount lets the agent write `.git/hooks/*` or `node_modules/.bin/*` that the
-  host later executes, exposes the host's `.env`, and mixes macOS and Linux native binaries.
-- **`sshAgent: false`.** Host SSH keys never reach the VM. Clone over HTTPS.
-- **The VM is a separate kernel**, unlike a devcontainer, so the agent can run Docker inside it
-  without that being the host's Docker socket.
-
 ### Repo contract
 - Each repo provides a **`.mise.toml`**: tool pins in `[tools]`, an idempotent `[tasks.setup]`.
 - After cloning, the tool runs `mise trust && mise install && mise run setup` in each repo.
@@ -63,20 +40,13 @@ belong in your private set files.
   reads `ANTHROPIC_API_KEY` from its environment and would silently use the app's key.
 - Repos own their services (e.g. their own Compose file). The tool only provides Docker Engine.
 
-### Set definitions
-- A set **is** a Lima YAML file that `base:`es this repo's generic `base.yaml` and adds `param:`
-  (repo URLs), `portForwards` and resources. `limactl` does the merging; there is no generator.
-- Sets are **private**: they live in `~/.config/kancha/sets/<name>.yaml` (override with
-  `KANCHA_SETS`), never in this repo or in the repos they clone. This repo ships
-  `examples/sets/example.yaml` with placeholders.
-- The VM is named after the set file.
+### Sets and base.yaml
+- Sets add `param: REPOS` (repo URLs) and `portForwards`; the example set gains both.
+- `base.yaml` clones each repo in `REPOS` if missing, then runs each repo's setup task.
+- A final catch-all `portForwards` rule with `ignore: true`, so only ports a set lists are
+  forwarded. Lima otherwise forwards every listening guest port, including Docker-published ones.
 
 ```yaml
-# ~/.config/kancha/sets/<name>.yaml
-base: <path to kancha>/base.yaml
-cpus: 4
-memory: 8GiB
-disk: 40GiB
 param:
   REPOS: "https://<gitlab-host>/<group>/<repo>.git"
 portForwards:
@@ -84,15 +54,6 @@ portForwards:
     hostPort: 3001
     hostIP: 127.0.0.1
 ```
-
-### base.yaml
-- Ubuntu LTS image; `mounts: []`; `sshAgent: false`.
-- System provisioning: Docker Engine, git, curl, build tools, ripgrep, fd, jq, ca-certificates.
-- User provisioning: mise, glab, Claude Code CLI (native installer); clone each repo in `REPOS`
-  if missing; run each repo's setup task.
-- Lima runs provisioning on **every boot**, so every step is idempotent.
-- A final catch-all `portForwards` rule with `ignore: true`, so only ports a set lists are
-  forwarded. Lima otherwise forwards every listening guest port, including Docker-published ones.
 
 ### Ports
 - Each set lists its forwards explicitly, bound to `127.0.0.1`, on host ports that don't collide
@@ -134,25 +95,26 @@ portForwards:
 - Host hooks that call host-only paths may fail in the VM; acceptable for now.
 
 ### Host integration
+- Host prerequisite: Zed with its `zed` CLI on `PATH`, and/or VS Code with the `code` CLI on
+  `PATH` and the Remote - SSH extension (`ms-vscode-remote.remote-ssh`).
 - Zed and VS Code reach a VM as SSH host `lima-<name>` via `~/.lima/<name>/ssh.config`.
 - `vm up` checks `~/.ssh/config` for `Include ~/.lima/*/ssh.config`. If missing, it shows the line,
   asks, backs up the file, and prepends it. Without consent it stops with instructions.
 - No `Host lima-*` wildcard block: Lima's generated config already sets host-key options for its
   own hosts.
+- `vm ssh` may switch from `limactl shell` to `ssh lima-<name>` once the `Include` is in place.
 
 ### Command interface
-- One POSIX `sh` script on `PATH`: `vm <command> <set>`.
-- Commands: `up`, `down`, `ssh`, `zed`, `code`, `status`, `reset`, `ls`, `token`.
+- Still to add: `zed`, `code`, `reset`, `token`.
 - `zed`/`code` open the clone's path, asking the VM for its home directory rather than hardcoding
-  `/home/<user>.linux`.
+  it (Lima 2.3 defaults to `/home/<user>.guest`).
 
 ### Lifecycle
-- Lima copies the set YAML at creation, so set edits **and `base.yaml` edits** apply only through
-  `vm reset`.
-- Deleting a VM deletes the only copy of its Git token; also revoke it in GitLab, or let it expire.
-- `vm reset` first checks every repo in the set for uncommitted or untracked changes, stashes, and
-  commits not on any remote branch. It lists them and refuses. `--force` overrides after you type
-  the VM name.
+- Deleting a VM deletes the only copy of its Git token; `vm delete` reminds you to revoke it in
+  GitLab, or let it expire.
+- `vm reset` is `vm delete` then `vm up`. Both first check every repo in the set for uncommitted or
+  untracked changes, stashes, and commits not on any remote branch. They list them and refuse.
+  `--force` overrides after you type the VM name.
 - `vm down` has no guard.
 
 ---
@@ -164,16 +126,16 @@ Each layer ships on its own with a check that proves it. Layer 4 needs the first
 
 | # | Layer | Done when |
 |---|---|---|
-| 3 | `base.yaml` + `vm up/down/ssh/status/ls`: no mounts, no SSH agent, Docker, mise, glab, Claude Code | In the VM: `/Users` absent, `ssh-add -l` fails, `docker run hello-world` works |
 | 4 | Port forwards + catch-all ignore, credential prompt + `vm token`, clone, `mise run setup` | App reachable on its host port; host DB port refuses; repo tests pass in the VM; the bot pushes a branch and opens an MR; a push to `main` is rejected; `vm token` replaces the token and `vm status` shows its expiry |
 | 5 | Claude config + set memory copy; auto mode default | Config and set memory present, other projects absent; host `~/.claude` checksums unchanged |
 | 6 | `vm zed` / `vm code`; `Include` consent | Both editors open the clone; consent flow tested against a temporary `HOME` |
-| 7 | `vm reset` guard + `--force` | Dirty, stashed and unpushed repos each block reset; `--force` requires the typed name |
+| 7 | `vm reset`, repo guard on `reset` and `delete`, `--force` | Dirty, stashed and unpushed repos each block reset and delete; `--force` requires the typed name |
 
-(Numbering continues from layers 1 and 2, which are the first consumer repo's own changes.)
+(Numbering continues from layers 1 and 2, which are the first consumer repo's own changes. Layer 3,
+the base VM and `vm up/down/restart/delete/ssh/status/ls`, has shipped.)
 
-Testing: `bats` tests written first for the script logic in layers 6 and 7. Layers 3 to 5 are
-verified against a real VM; mocking Lima would test nothing.
+Testing: `bats` tests written first for the script logic in layers 6 and 7. Layers 4 and 5 add
+their checks to `test/smoke.sh`, run against a real VM; mocking Lima would test nothing.
 
 ---
 
@@ -182,12 +144,10 @@ verified against a real VM; mocking Lima would test nothing.
 - `glab auth login` non-interactive flags (`--stdin`, hostname, git protocol) and wiring glab as
   git's credential helper.
 - The Claude Code `settings.json` key for a default permission mode of auto.
-- How Lima resolves a relative `base:` path from a set file outside this repo; fall back to an
-  absolute path.
 - `portForwards` merge order between a set and `base.yaml`; the catch-all ignore must come last.
   If it cannot, it moves into each set file.
 - Whether copied `plugins/` metadata holds absolute host paths (`/Users/<you>/...`) that break
-  under the VM's `/home/<you>.linux`; if so, rewrite paths on copy or reinstall plugins in the VM.
+  under the VM's home directory; if so, rewrite paths on copy or reinstall plugins in the VM.
 - Copy mechanism for the Claude config (`limactl copy` vs `rsync` over the Lima SSH config).
 
 ---
