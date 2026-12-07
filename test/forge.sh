@@ -27,12 +27,16 @@ check() {
 push_to_main_rejected() {
   out=$(run "cd ~/$1 && git fetch -q origin main && git switch -q --detach origin/main &&
     git $who commit -q --allow-empty -m 'kancha forge test: must be rejected' &&
-    if git push -q origin HEAD:main; then echo PUSHED; fi; git switch -q -")
+    if git push -q origin HEAD:main 2>&1; then echo PUSHED; fi; git switch -q -")
   case $out in
     *PUSHED*)
       flunk "push to main rejected (it was ACCEPTED: revert the empty commit on main)"
       ;;
-    *) pass "push to main rejected" ;;
+    *GH013* | *"protected branch"* | *"not allowed to push"*) pass "push to main rejected" ;;
+    *)
+      flunk "push to main rejected (it failed for another reason)"
+      echo "$out" | sed 's/^/      /'
+      ;;
   esac
 }
 
@@ -51,8 +55,17 @@ for url in $repos; do
   branch=kancha-forge-$(date +%s)
   echo "== $path"
 
-  check "$dir: push a branch" "cd ~/$dir && git switch -q -c $branch &&
-    git $who commit -q --allow-empty -m 'kancha forge test' && git push -q -u origin $branch"
+  out=$(run "cd ~/$dir && git switch -q -c $branch &&
+    git $who commit -q --allow-empty -m 'kancha forge test' && git push -q -u origin $branch 2>&1 && echo PUSHED")
+  case $out in
+    *PUSHED*) pass "$dir: push a branch" ;;
+    *)
+      flunk "$dir: push a branch"
+      echo "$out" | sed 's/^/      /'
+      run "cd ~/$dir && git switch -q - && git branch -q -D $branch" >/dev/null
+      continue
+      ;;
+  esac
 
   if [ "$host" = github.com ]; then
     pr=$(run "cd ~/$dir && gh pr create --repo $path --base main --head $branch \
