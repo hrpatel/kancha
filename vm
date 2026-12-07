@@ -285,6 +285,19 @@ cmd_status() {
       echo "  - Token expires: ${exp:-never or unknown}"
     fi
   done
+  dirs=$(for url in $(repos "$name"); do url_repo "$url"; done)
+  [ -n "$dirs" ] || return 0
+  echo
+  echo "git (as of the last fetch)"
+  in_vm "$name" "for d in $dirs; do
+    if ! cd ~/\$d 2>/dev/null; then echo \"  \$d: not cloned\"; continue; fi
+    branch=\$(git status -sb | head -1 | sed 's/^## //')
+    changed=\$(git status --porcelain | grep -vc '^??' || true)
+    untracked=\$(git status --porcelain | grep -c '^??' || true)
+    stashed=\$(git stash list | wc -l)
+    echo \"  \$d: \$branch\"
+    echo \"  - \$changed changed, \$untracked untracked, \$stashed stashed\"
+  done"
 }
 
 cmd_ssh() {
