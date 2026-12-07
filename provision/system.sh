@@ -4,7 +4,7 @@ export DEBIAN_FRONTEND=noninteractive
 install -d -m 0755 /etc/apt/keyrings
 if [ ! -f /etc/apt/sources.list.d/docker.list ]; then
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release) stable" \
     > /etc/apt/sources.list.d/docker.list
 fi
 if [ ! -f /etc/apt/sources.list.d/mise.list ]; then
@@ -12,10 +12,10 @@ if [ ! -f /etc/apt/sources.list.d/mise.list ]; then
   echo "deb [signed-by=/etc/apt/keyrings/mise-archive-keyring.gpg] https://mise.jdx.dev/deb stable main" \
     > /etc/apt/sources.list.d/mise.list
 fi
-packages="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq ca-certificates"
-if ! dpkg -s $packages >/dev/null 2>&1; then
+packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq ca-certificates)
+if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
   apt-get update
-  apt-get install -y $packages
+  apt-get install -y "${packages[@]}"
 fi
 usermod -aG docker "{{.User}}"
 cat > /etc/profile.d/kancha.sh <<'PROFILE'

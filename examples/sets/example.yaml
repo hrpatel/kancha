@@ -1,3 +1,9 @@
 cpus: 2
 memory: 4GiB
 disk: 40GiB
+param:
+  REPOS: "https://github.com/<owner>/<repo>.git"
+portForwards:
+- guestPort: 3000
+  hostPort: 3001
+  hostIP: 127.0.0.1

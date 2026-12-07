@@ -12,6 +12,9 @@ containerd:
   system: false
   user: false
 
+param:
+  REPOS: ""
+
 provision:
 - mode: system
   file:
@@ -19,3 +22,8 @@ provision:
 - mode: user
   file:
     url: provision/user.sh
+
+portForwards:
+- guestIP: 0.0.0.0
+  proto: any
+  ignore: true

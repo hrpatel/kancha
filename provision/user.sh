@@ -4,3 +4,8 @@ mise use -g glab@1.135.0 gh@2.106.1
 if ! command -v claude >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/claude" ]; then
   curl -fsSL https://claude.ai/install.sh | bash
 fi
+mkdir -p "$HOME/.config/kancha"
+repos="{{.Param.REPOS}}"
+for repo in $repos; do
+  echo "$repo"
+done > "$HOME/.config/kancha/repos"
