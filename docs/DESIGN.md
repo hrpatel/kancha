@@ -15,7 +15,8 @@ Why the sandbox is shaped the way it is.
   full template, which would bring back default mounts, and not `ubuntu-lts`, which moves with
   Lima upgrades.
 - **Idempotent provisioning.** Lima reruns the provision scripts on every boot, so each step skips
-  what is already installed.
+  what is already installed. The first boot also upgrades all OS packages, so a new VM starts
+  patched whatever the image's build date; later boots stay fast.
 - **Tokens only inside the VM.** Each is read with hidden input and piped over stdin to gh or glab
   in the VM: never in argv, a set file, shell history or the host's disk. The host needs no gh or
   glab login of its own.
@@ -26,3 +27,6 @@ Why the sandbox is shaped the way it is.
   first and uses the first match.
 - **Bot tokens and a protected `main`.** The agent pushes branches and opens PRs or MRs with a
   narrowly scoped token; only a human merges.
+- **Tool updates wait a week.** Renovate proposes a new glab, gh or shellcheck only once the
+  release is 7 days old. These binaries handle the VM's tokens, so a pulled or compromised release
+  should surface first.

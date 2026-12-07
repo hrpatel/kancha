@@ -13,9 +13,15 @@ if [ ! -f /etc/apt/sources.list.d/mise.list ]; then
     > /etc/apt/sources.list.d/mise.list
 fi
 packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq ca-certificates)
-if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
+upgraded=/var/lib/kancha/upgraded
+if [ ! -f "$upgraded" ] || ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
   apt-get update
-  apt-get install -y "${packages[@]}"
+  apt-get install -y --no-upgrade "${packages[@]}"
+fi
+if [ ! -f "$upgraded" ]; then
+  apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+  install -d /var/lib/kancha
+  touch "$upgraded"
 fi
 usermod -aG docker "{{.User}}"
 cat > /etc/profile.d/kancha.sh <<'PROFILE'
