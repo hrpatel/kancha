@@ -279,13 +279,25 @@ cmd_status() {
   limactl list "$name"
   [ "$st" = Running ] || return 0
   for host in $(hosts "$(repos "$name")"); do
-    if ! logged_in "$name" "$host"; then
-      echo "$host: not logged in"
-      continue
+    echo
+    if in_vm "$name" "$(forge "$host") auth status --hostname $host" 2>&1; then
+      exp=$(expiry "$name" "$host" || true)
+      echo "  - Token expires: ${exp:-never or unknown}"
     fi
-    exp=$(expiry "$name" "$host" || true)
-    echo "$host: token expires ${exp:-never or unknown}"
   done
+  dirs=$(for url in $(repos "$name"); do url_repo "$url"; done)
+  [ -n "$dirs" ] || return 0
+  echo
+  echo "git (as of the last fetch)"
+  in_vm "$name" "for d in $dirs; do
+    if ! cd ~/\$d 2>/dev/null; then echo \"  \$d: not cloned\"; continue; fi
+    branch=\$(git status -sb | head -1 | sed 's/^## //')
+    changed=\$(git status --porcelain | grep -vc '^??' || true)
+    untracked=\$(git status --porcelain | grep -c '^??' || true)
+    stashed=\$(git stash list | wc -l)
+    echo \"  \$d: \$branch\"
+    echo \"  - \$changed changed, \$untracked untracked, \$stashed stashed\"
+  done"
 }
 
 cmd_ssh() {
