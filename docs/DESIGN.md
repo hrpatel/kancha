@@ -26,3 +26,6 @@ Why the sandbox is shaped the way it is.
   first and uses the first match.
 - **Bot tokens and a protected `main`.** The agent pushes branches and opens PRs or MRs with a
   narrowly scoped token; only a human merges.
+- **Tool updates wait a week.** Renovate proposes a new glab, gh or shellcheck only once the
+  release is 7 days old. These binaries handle the VM's tokens, so a pulled or compromised release
+  should surface first.

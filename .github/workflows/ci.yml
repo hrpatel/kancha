@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  LIMA_VERSION: 2.3.0
+  RENOVATE_VERSION: 45.17.0
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+
+      - name: shellcheck
+        run: mise run test
+
+      - name: Provision pins resolve
+        run: |
+          pins=$(grep -oE '\b(glab|gh)@[0-9]+\.[0-9]+\.[0-9]+' provision/user.sh)
+          [ -n "$pins" ]
+          mise install $pins
+
+      - name: Renovate config validates
+        run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict renovate.json
+
+      - name: Install Lima
+        run: |
+          curl -fsSL "https://github.com/lima-vm/lima/releases/download/v${LIMA_VERSION}/lima-${LIMA_VERSION}-Linux-x86_64.tar.gz" |
+            sudo tar -xz -C /usr/local
+
+      - name: Example set merges and validates
+        run: |
+          { printf 'base: %s/base.yaml\n' "$PWD"; cat examples/sets/example.yaml; } > "$RUNNER_TEMP/set.yaml"
+          limactl template copy --embed-all "$RUNNER_TEMP/set.yaml" "$RUNNER_TEMP/merged.yaml"
+          limactl template validate "$RUNNER_TEMP/merged.yaml"
