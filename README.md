@@ -36,7 +36,43 @@ repo and out of the repos they clone.
 Lima copies the merged config when it creates the VM. Later edits to the set, `base.yaml` or
 `provision/` apply only to a new VM; `vm up` warns when any of them has drifted.
 
-Check a VM with `test/smoke.sh <set>`.
+List repos in `param: REPOS` as space-separated `https://` URLs. Forward only the ports you need,
+bound to `127.0.0.1`, on host ports that don't collide with your own dev stack (guest 3000 to host
+3001). Every other guest port is refused on the host. Reach a database from inside the VM, or with
+an `ssh -L` tunnel.
+
+## Repos
+
+`vm up` clones each repo to `~/<repo>` in the VM if missing, then runs
+`mise trust && mise install && mise run setup`. Each repo provides:
+
+- A `.mise.toml` with tool pins in `[tools]` and an idempotent `[tasks.setup]`. A repo without one
+  is cloned but not set up.
+- No `.env` loading in that file (`[env] _.file`): Claude Code reads `ANTHROPIC_API_KEY` from its
+  environment and would silently use the app's key.
+- Its own services, such as a Compose file. The VM only provides Docker Engine.
+- App tokens in its `.env` that are separate, read-only, VM-only and blank by default. Never copies
+  of the host's tokens.
+
+## Tokens
+
+`vm up` asks once per forge host that the VM is not yet logged in to. Input is hidden, piped into
+the VM, and never stored on the host. `vm token <set>` asks again for every host, to rotate.
+`vm status` shows each token's expiry.
+
+| Host | CLI | Token |
+|---|---|---|
+| `github.com` | gh | Fine-grained PAT for the set's repos only: Contents and Pull requests read/write, 90 days or less |
+| Any other | glab | Project access token: Developer role, `api` and `write_repository`, 90 days or less. A group access token if the set has several repos on one host |
+
+Protect `main` (a GitHub ruleset or a GitLab protected branch) so only a human merges. Deleting a
+VM deletes its only copy of each token; revoke them or let them expire.
+
+## Tests
+
+- `test/smoke.sh <set>` checks a running VM. Read-only.
+- `test/forge.sh <set>` pushes a throwaway branch, opens and closes a PR, and checks that a push to
+  `main` is rejected. It writes to the remote, so run it on purpose.
 
 ## Design
 

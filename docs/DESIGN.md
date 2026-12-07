@@ -16,3 +16,13 @@ Why the sandbox is shaped the way it is.
   Lima upgrades.
 - **Idempotent provisioning.** Lima reruns the provision scripts on every boot, so each step skips
   what is already installed.
+- **Tokens only inside the VM.** Each is read with hidden input and piped over stdin to gh or glab
+  in the VM: never in argv, a set file, shell history or the host's disk. The host needs no gh or
+  glab login of its own.
+- **Clone after boot, not during provisioning.** Provisioning runs before `vm up` can pass a token,
+  so private repos could not clone there.
+- **Explicit port forwards.** Lima forwards every listening guest port by default, including
+  Docker-published databases. `base.yaml` ends with a catch-all ignore; Lima checks a set's rules
+  first and uses the first match.
+- **Bot tokens and a protected `main`.** The agent pushes branches and opens PRs or MRs with a
+  narrowly scoped token; only a human merges.
