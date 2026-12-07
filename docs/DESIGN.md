@@ -15,7 +15,8 @@ Why the sandbox is shaped the way it is.
   full template, which would bring back default mounts, and not `ubuntu-lts`, which moves with
   Lima upgrades.
 - **Idempotent provisioning.** Lima reruns the provision scripts on every boot, so each step skips
-  what is already installed.
+  what is already installed. The one exception is apt: every boot upgrades all OS packages, so a
+  long-lived VM stays patched without being recreated.
 - **Tokens only inside the VM.** Each is read with hidden input and piped over stdin to gh or glab
   in the VM: never in argv, a set file, shell history or the host's disk. The host needs no gh or
   glab login of its own.

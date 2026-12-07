@@ -13,10 +13,9 @@ if [ ! -f /etc/apt/sources.list.d/mise.list ]; then
     > /etc/apt/sources.list.d/mise.list
 fi
 packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq ca-certificates)
-if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
-  apt-get update
-  apt-get install -y "${packages[@]}"
-fi
+apt-get update
+apt-get install -y --no-upgrade "${packages[@]}"
+apt-get upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
 usermod -aG docker "{{.User}}"
 cat > /etc/profile.d/kancha.sh <<'PROFILE'
 PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
