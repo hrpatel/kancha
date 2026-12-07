@@ -279,12 +279,11 @@ cmd_status() {
   limactl list "$name"
   [ "$st" = Running ] || return 0
   for host in $(hosts "$(repos "$name")"); do
-    if ! logged_in "$name" "$host"; then
-      echo "$host: not logged in"
-      continue
+    echo
+    if in_vm "$name" "$(forge "$host") auth status --hostname $host" 2>&1; then
+      exp=$(expiry "$name" "$host" || true)
+      echo "  - Token expires: ${exp:-never or unknown}"
     fi
-    exp=$(expiry "$name" "$host" || true)
-    echo "$host: token expires ${exp:-never or unknown}"
   done
 }
 
