@@ -41,3 +41,7 @@ Why the sandbox is shaped the way it is.
   `vm memory` shows every new or changed file as a diff, with control characters made visible, and
   writes nothing until you agree. Text the agent read can then reach your host Claude only past
   you. Conflicts are skipped, not merged, and deletions are never applied.
+- **Editors connect with Lima's own SSH config.** `vm zed` points Zed at `~/.lima/<set>/ssh.config`
+  through a Zed connection entry with `-F`, instead of including Lima's config in
+  `~/.ssh/config`, which every host `ssh` and `git` reads. `vm` prints the entry rather than writing
+  it, because Zed's settings file is JSON with comments that a script would mangle.

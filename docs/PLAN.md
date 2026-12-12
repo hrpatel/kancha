@@ -14,7 +14,7 @@ belong in your private set files.
 ## Goals
 
 - A real Linux box per set: Docker, the app and its database all run inside it.
-- The same workflow across every repo, opened in Zed or VS Code over SSH.
+- The same workflow across every repo, opened in Zed over SSH.
 - A sandbox: an agent in the VM cannot reach the host's home directory, SSH keys, other repos or
   the host's personal tokens. It gets its own credential and nothing else.
 
@@ -27,7 +27,8 @@ belong in your private set files.
 - **`bootstrap.sh` copying files into each repo, and the `curl | bash` installer.** Nothing is
   copied into repos any more.
 - **Root-level `Makefile` / `Makefile.lima` in each repo.** Replaced by the `vm` script.
-- **`Host lima-*` wildcard block** with `StrictHostKeyChecking no`. See Host integration.
+- **`Host lima-*` wildcard block** with `StrictHostKeyChecking no`. `vm` never edits `~/.ssh/config`.
+- **VS Code.** Zed only.
 
 ---
 
@@ -39,21 +40,6 @@ belong in your private set files.
 - Default permission mode **auto**. No bypass mode.
 - Zed's Agent Panel runs in the host Zed process; using it against the VM works but is not the
   sandboxed path.
-
-### Host integration
-- Host prerequisite: Zed with its `zed` CLI on `PATH`, and/or VS Code with the `code` CLI on
-  `PATH` and the Remote - SSH extension (`ms-vscode-remote.remote-ssh`).
-- Zed and VS Code reach a VM as SSH host `lima-<name>` via `~/.lima/<name>/ssh.config`.
-- `vm up` checks `~/.ssh/config` for `Include ~/.lima/*/ssh.config`. If missing, it shows the line,
-  asks, backs up the file, and prepends it. Without consent it stops with instructions.
-- No `Host lima-*` wildcard block: Lima's generated config already sets host-key options for its
-  own hosts.
-- `vm ssh` may switch from `limactl shell` to `ssh lima-<name>` once the `Include` is in place.
-
-### Command interface
-- Still to add: `zed`, `code`, `reset`.
-- `zed`/`code` open the clone's path, asking the VM for its home directory rather than hardcoding
-  it (Lima 2.3 defaults to `/home/<user>.guest`).
 
 ### Lifecycle
 - `vm reset` is `vm delete` then `vm up`. Both first check every repo in the set for uncommitted or
@@ -69,13 +55,12 @@ Each layer ships on its own with a check that proves it.
 
 | # | Layer | Done when |
 |---|---|---|
-| 6 | `vm zed` / `vm code`; `Include` consent | Both editors open the clone; consent flow tested against a temporary `HOME` |
 | 7 | `vm reset`, repo guard on `reset` and `delete`, `--force` | Dirty, stashed and unpushed repos each block reset and delete; `--force` requires the typed name |
 
 (Numbering continues from layers 1 and 2, which are the first consumer repo's own changes. Layers 3
-to 5 have shipped.)
+to 6 have shipped.)
 
-Testing: `bats` tests written first for the script logic in layers 6 and 7.
+Testing: a `test/` script against a real VM, like the earlier layers.
 
 ---
 
