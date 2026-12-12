@@ -100,7 +100,7 @@ for entry in $memory; do
   repo=${entry%%=*}
   note=.claude/projects/$(key "$home/$repo")/memory/kancha-test-$(date +%s).md
   run "echo 'written in the VM' >~/$note" >/dev/null
-  out=$(printf 'n\n' | script -q /dev/null "$vm" memory "$set" 2>&1 | tr -d '\r')
+  out=$(expect -c "set timeout 120; spawn $vm memory $set; expect {\[y/N\] } { send n\r }; expect eof" 2>&1 | tr -d '\r')
   case $out in
     *"new       ${note##*/}"*) pass "vm memory offers the new $repo note" ;;
     *) flunk "vm memory offers the new $repo note" ;;

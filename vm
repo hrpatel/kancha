@@ -297,7 +297,7 @@ EOF
 }
 
 show_diff() {
-  diff -u "$1" "$2" | cat -v | sed 's/^/      /'
+  diff -u --label "host/$3" --label "vm/$3" "$1" "$2" | cat -v | sed 's/^/      /'
 }
 
 review_memory() {
@@ -320,7 +320,7 @@ review_memory() {
   while IFS= read -r f; do
     case $f in
       *[!A-Za-z0-9._/-]*)
-        echo "  skipped   $f (unexpected characters in its name)"
+        echo "  skipped   ${f#./} (unexpected characters in its name)"
         continue
         ;;
     esac
@@ -331,30 +331,32 @@ review_memory() {
       hsum=$(sum_of "$host_mem/$f")
       [ "$hsum" = "$vsum" ] && continue
       if [ "$hsum" != "$bsum" ]; then
-        echo "  conflict  $f (changed on the host and in the VM since the seed; skipped)"
-        show_diff "$host_mem/$f" "$work/vm/$f"
+        echo "  conflict  ${f#./} (changed on the host and in the VM since the seed; skipped)"
+        show_diff "$host_mem/$f" "$work/vm/$f" "${f#./}"
         continue
       fi
-      echo "  changed   $f"
-      show_diff "$host_mem/$f" "$work/vm/$f"
+      echo "  changed   ${f#./}"
+      show_diff "$host_mem/$f" "$work/vm/$f" "${f#./}"
     elif [ -n "$bsum" ]; then
-      echo "  conflict  $f (deleted on the host since the seed; skipped)"
+      echo "  conflict  ${f#./} (deleted on the host since the seed; skipped)"
       continue
     else
-      echo "  new       $f"
-      show_diff /dev/null "$work/vm/$f"
+      echo "  new       ${f#./}"
+      show_diff /dev/null "$work/vm/$f" "${f#./}"
     fi
     echo "$vsum  $f" >>"$work/copy"
   done <"$work/files"
   awk '{ print $2 }' "$work/base" | while IFS= read -r f; do
-    [ -f "$work/vm/$f" ] || echo "  deleted   $f (in the VM; not applied to the host)"
+    [ -f "$work/vm/$f" ] || echo "  deleted   ${f#./} (in the VM; not applied to the host)"
   done
   count=$(wc -l <"$work/copy" | tr -d ' ')
   if [ "$count" -eq 0 ]; then
     echo "  nothing to copy"
     return
   fi
-  printf '  Copy these %s files to the host? [y/N] ' "$count"
+  files="files"
+  [ "$count" -eq 1 ] && files="file"
+  printf '  Copy %s %s to the host? [y/N] ' "$count" "$files"
   read -r answer || answer=
   case $answer in
     y | Y) ;;
@@ -371,7 +373,7 @@ review_memory() {
     awk 'NR == FNR { c[$2] = 1; next } !($2 in c)' "$work/copy" "$work/base"
     cat "$work/copy"
   } | sort -k2 | in_vm_io "$name" "cat >~/.config/kancha/memory/$repo.sha256"
-  echo "  copied $count files"
+  echo "  copied $count $files"
 }
 
 cmd_memory() {
