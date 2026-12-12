@@ -64,7 +64,8 @@ Every `vm up` copies `CLAUDE.md`, `settings.json`, `keybindings.json`, `skills/`
 `hooks/`, `agents/` and `tools/` from the host's `~/.claude` into the VM, replacing the VM's copy.
 It warns by name about any file changed in the VM since the last copy. The VM always runs in auto
 permission mode with bypass mode disabled. Host hooks that call macOS-only tools may fail in the
-VM. Log in by running `claude` in the VM; it prints a URL to approve in your host browser.
+VM. Each cloned repo is marked trusted, so `claude` doesn't ask when started in `~/<repo>`. Log in
+by running `claude` in the VM; it prints a URL to approve in your host browser.
 
 To share a repo's memory, map it to its host checkout in the set:
 

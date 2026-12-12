@@ -48,6 +48,7 @@ check "docker run hello-world" 'docker run --rm hello-world'
 check "mise installed" 'mise --version'
 check "glab installed" 'glab --version'
 check "gh installed" 'gh --version'
+check "node installed" 'node --version'
 check "claude installed" 'claude --version'
 
 repos=$("$vm" ssh "$set" 'cat ~/.config/kancha/repos 2>/dev/null' </dev/null | tr -d '\r')
