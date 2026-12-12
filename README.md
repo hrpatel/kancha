@@ -23,6 +23,10 @@ ln -s "$PWD/kancha/vm" ~/.local/bin/vm
 `~/.local/bin` must be on `PATH`. `vm` resolves its own symlink to find `base.yaml`. Run `vm help`
 for the commands.
 
+## Try it
+
+New here? Follow the [quick start](docs/QUICKSTART.md) to run a VM in a few minutes with no token.
+
 ## Sets
 
 A set is a Lima YAML file named after the VM it creates, in `~/.config/kancha/sets/<name>.yaml`

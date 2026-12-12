@@ -1,9 +1,44 @@
+# A kancha set. Save as ~/.config/kancha/sets/<name>.yaml; the file name is the VM name.
+# `vm up` merges this file over base.yaml, so do not add a `base:` key.
+# Lima applies it once, at creation. Edit, then `vm delete <name>` and `vm up <name>` to apply.
+# Any other Lima key is allowed too; see `limactl template copy --list` and Lima's default.yaml.
+
+# Resources. `disk` is a ceiling; the image is sparse and grows with use.
 cpus: 2
 memory: 4GiB
 disk: 40GiB
+
 param:
+  # Space-separated https:// URLs. Each is cloned to ~/<repo> and set up with mise.
   REPOS: "https://github.com/<owner>/<repo>.git"
+
+# Forward only the ports you need. Bind to 127.0.0.1 and pick host ports that do not collide with
+# your own dev stack (guest 3000 to host 3001). Every other guest port is refused on the host.
 portForwards:
 - guestPort: 3000
   hostPort: 3001
   hostIP: 127.0.0.1
+# - guestPortRange: [8000, 8010]   # a range; hostPortRange must be the same length
+#   hostPortRange: [18000, 18010]
+#   hostIP: 127.0.0.1
+# - guestPort: 5353                # UDP instead of the default TCP
+#   hostPort: 5354
+#   hostIP: 127.0.0.1
+#   proto: udp
+
+# Optional. Uncomment to change.
+# vmType: vz              # vz (Apple Virtualization) or qemu
+# arch: aarch64           # aarch64 or x86_64; a non-native arch is emulated and slow
+# timezone: America/Toronto
+# env:                    # environment variables inside the VM; never put secrets here
+#   TZ: America/Toronto
+# propagateProxyEnv: true # pass the host's HTTP(S)_PROXY into the VM
+# dns: [1.1.1.1]          # resolvers the VM uses instead of the host's
+# additionalDisks:        # a persistent disk that survives `vm delete`; create it first with
+# - name: data            # `limactl disk create data --size 20GiB`
+
+# Do not set these. They would weaken the sandbox that base.yaml sets up:
+#   mounts:              host directories visible in the VM
+#   ssh.forwardAgent:    exposes the host's SSH keys to the VM
+#   containerd:          the VM uses Docker Engine, not containerd
+#   rosetta, networks:   widen what the VM can reach or run on the host
