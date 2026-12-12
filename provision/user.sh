@@ -9,3 +9,7 @@ repos="{{.Param.REPOS}}"
 for repo in $repos; do
   echo "$repo"
 done > "$HOME/.config/kancha/repos"
+memory="{{.Param.MEMORY}}"
+for entry in $memory; do
+  echo "$entry"
+done > "$HOME/.config/kancha/memory-map"

@@ -40,14 +40,6 @@ belong in your private set files.
 - Zed's Agent Panel runs in the host Zed process; using it against the VM works but is not the
   sandboxed path.
 
-### Claude config copy
-- On every `vm up`, one-way copy host to VM: `~/.claude/CLAUDE.md`, `settings.json`, `skills/`,
-  `plugins/`, `hooks/`, and `projects/*/memory` **for the set's repos only**.
-- Never copied: other projects' transcripts and memory, `history.jsonl`, `file-history/`,
-  `paste-cache/`, `sessions/`, daemon, auth and policy state.
-- VM-side memory writes are overwritten on the next `vm up`; the host is the source.
-- Host hooks that call host-only paths may fail in the VM; acceptable for now.
-
 ### Host integration
 - Host prerequisite: Zed with its `zed` CLI on `PATH`, and/or VS Code with the `code` CLI on
   `PATH` and the Remote - SSH extension (`ms-vscode-remote.remote-ssh`).
@@ -77,15 +69,13 @@ Each layer ships on its own with a check that proves it.
 
 | # | Layer | Done when |
 |---|---|---|
-| 5 | Claude config + set memory copy; auto mode default | Config and set memory present, other projects absent; host `~/.claude` checksums unchanged |
 | 6 | `vm zed` / `vm code`; `Include` consent | Both editors open the clone; consent flow tested against a temporary `HOME` |
 | 7 | `vm reset`, repo guard on `reset` and `delete`, `--force` | Dirty, stashed and unpushed repos each block reset and delete; `--force` requires the typed name |
 
 (Numbering continues from layers 1 and 2, which are the first consumer repo's own changes. Layers 3
-and 4 have shipped.)
+to 5 have shipped.)
 
-Testing: `bats` tests written first for the script logic in layers 6 and 7. Layer 5 adds its checks
-to `test/smoke.sh`, run against a real VM; mocking Lima would test nothing.
+Testing: `bats` tests written first for the script logic in layers 6 and 7.
 
 ---
 
@@ -94,11 +84,6 @@ to `test/smoke.sh`, run against a real VM; mocking Lima would test nothing.
 - Git author identity for the agent's commits inside the VM.
 - The GitLab path (glab login, MRs, token expiry, the shared-host warning) is built but has never
   run. Verify it with `test/smoke.sh` and `test/forge.sh` on the first GitLab set.
-
-- The Claude Code `settings.json` key for a default permission mode of auto.
-- Whether copied `plugins/` metadata holds absolute host paths (`/Users/<you>/...`) that break
-  under the VM's home directory; if so, rewrite paths on copy or reinstall plugins in the VM.
-- Copy mechanism for the Claude config (`limactl copy` vs `rsync` over the Lima SSH config).
 
 ---
 

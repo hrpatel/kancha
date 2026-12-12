@@ -11,6 +11,9 @@ disk: 40GiB
 param:
   # Space-separated https:// URLs. Each is cloned to ~/<repo> and set up with mise.
   REPOS: "https://github.com/<owner>/<repo>.git"
+  # Optional. Space-separated repo=host-checkout pairs: seeds the VM's Claude memory for a repo
+  # from the host, and lets `vm memory` copy it back after review.
+  # MEMORY: "<repo>=~/src/<repo>"
 
 # Forward only the ports you need. Bind to 127.0.0.1 and pick host ports that do not collide with
 # your own dev stack (guest 3000 to host 3001). Every other guest port is refused on the host.
