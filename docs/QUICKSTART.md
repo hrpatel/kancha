@@ -21,9 +21,12 @@ first boot downloads an image and installs packages, so allow several minutes.
    it clones without one.
 4. Look around: `vm ls` and `vm status try`.
 5. Go in: `vm ssh try`. You are in the VM, in a home directory that is not yours. The repo is at
-   `~/kancha`, with its tools installed by mise (`cd ~/kancha && mise run test`). Run `claude` to
-   log in to Claude Code; it prints a URL to approve in your host browser.
-6. Stop it with `vm down try`, or remove it with `vm delete try`.
+   `~/kancha`, with its tools installed by mise (`cd ~/kancha && mise run test`). Run `claude` in
+   `~/kancha` to log in to Claude Code; it prints a URL to approve in your host browser. Your
+   host's Claude config (`CLAUDE.md`, settings, skills, plugins) is already there, in auto mode.
+6. Optional, with Zed and its `zed` CLI: `vm zed try`. The first time, it prints a connection entry
+   to paste into Zed's settings; run it again to open `~/kancha` from the VM.
+7. Stop it with `vm down try`, or remove it with `vm delete try`.
 
 To use your own repos, copy [examples/sets/example.yaml](../examples/sets/example.yaml), set `REPOS`,
 and read the [README](../README.md#sets). Private repos need a token, covered under [Tokens](../README.md#tokens).
