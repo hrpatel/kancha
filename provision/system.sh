@@ -12,7 +12,7 @@ if [ ! -f /etc/apt/sources.list.d/mise.list ]; then
   echo "deb [signed-by=/etc/apt/keyrings/mise-archive-keyring.gpg] https://mise.jdx.dev/deb stable main" \
     > /etc/apt/sources.list.d/mise.list
 fi
-packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq ca-certificates)
+packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin mise git curl build-essential ripgrep fd-find jq rsync ca-certificates)
 upgraded=/var/lib/kancha/upgraded
 if [ ! -f "$upgraded" ] || ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
   apt-get update

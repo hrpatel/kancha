@@ -30,3 +30,14 @@ Why the sandbox is shaped the way it is.
 - **Tool updates wait a week.** Renovate proposes a new glab, gh or shellcheck only once the
   release is 7 days old. These binaries handle the VM's tokens, so a pulled or compromised release
   should surface first.
+- **Claude config is pushed, never mounted.** `vm up` copies an allowlist of `~/.claude` into the
+  VM with rsync, so the host is the source and nothing in the VM can write back. Everything else
+  (history, sessions, other projects, account and daemon state) stays on the host. Plugin
+  metadata holds absolute paths, so the copy is rewritten to the VM's home rather than reinstalled
+  from the network, which would drift from the host's versions.
+- **Auto mode, no bypass.** The VM's `settings.json` always gets `defaultMode: auto` and bypass
+  mode disabled, whatever the host sets: the VM is the sandbox, but its tokens can still push.
+- **Memory comes home only through review.** Memory is seeded once so it can grow in the VM.
+  `vm memory` shows every new or changed file as a diff, with control characters made visible, and
+  writes nothing until you agree. Text the agent read can then reach your host Claude only past
+  you. Conflicts are skipped, not merged, and deletions are never applied.

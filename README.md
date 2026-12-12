@@ -58,6 +58,26 @@ an `ssh -L` tunnel.
 - App tokens in its `.env` that are separate, read-only, VM-only and blank by default. Never copies
   of the host's tokens.
 
+## Claude Code
+
+Every `vm up` copies `CLAUDE.md`, `settings.json`, `keybindings.json`, `skills/`, `plugins/`,
+`hooks/`, `agents/` and `tools/` from the host's `~/.claude` into the VM, replacing the VM's copy.
+It warns by name about any file changed in the VM since the last copy. The VM always runs in auto
+permission mode with bypass mode disabled. Host hooks that call macOS-only tools may fail in the
+VM. Log in by running `claude` in the VM; it prints a URL to approve in your host browser.
+
+To share a repo's memory, map it to its host checkout in the set:
+
+```yaml
+param:
+  MEMORY: "<repo>=~/src/<repo>"
+```
+
+The first `vm up` seeds the VM's memory for that repo from the host; after that it grows in the VM.
+`vm memory <set>` shows what changed there as diffs and copies it to the host only if you agree.
+Point it at the repo's main checkout, not a worktree: Claude keys a repo's memory on its main
+checkout. Like `REPOS`, `MEMORY` applies when the VM is created.
+
 ## Tokens
 
 `vm up` asks once per forge host that the VM is not yet logged in to. Input is hidden, piped into
@@ -77,6 +97,8 @@ VM deletes its only copy of each token; revoke them or let them expire.
 - `test/smoke.sh <set>` checks a running VM. Read-only.
 - `test/forge.sh <set>` pushes a throwaway branch, opens and closes a PR, and checks that a push to
   `main` is rejected. It writes to the remote, so run it on purpose.
+- `test/claude.sh <set>` runs `vm up`, checks the Claude config and memory in the VM, and checks
+  that the host's `~/.claude` is unchanged. It edits files in the VM and restores them.
 
 ## Design
 
