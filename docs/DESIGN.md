@@ -45,3 +45,8 @@ Why the sandbox is shaped the way it is.
   through a Zed connection entry with `-F`, instead of including Lima's config in
   `~/.ssh/config`, which every host `ssh` and `git` reads. `vm` prints the entry rather than writing
   it, because Zed's settings file is JSON with comments that a script would mangle.
+- **Deleting a VM checks what only the VM holds.** The VM is the only copy of its clones' local
+  work and its Claude memory, so `vm delete` and `vm reset` look for anything not yet pushed or
+  reviewed and refuse. `--force` still lists it, so you never lose work you did not see.
+- **Agents run in the VM, not the editor.** Zed's Agent Panel runs in the host Zed process. It can
+  work against the VM over SSH, but with the host's access, so it is not the sandboxed path.

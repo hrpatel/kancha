@@ -43,9 +43,16 @@ This section needs Zed with its `zed` CLI.
 2. Paste the entry into Zed's settings.
 3. Run `vm zed vm-demo` again to open `~/kancha` from the VM.
 
-## Stop or delete the VM
+## Stop, reset or delete the VM
 
-Stop the VM with `vm down vm-demo`, or delete it with `vm delete vm-demo`.
+- Stop the VM: `vm down vm-demo`.
+- Build the VM again from scratch: `vm reset vm-demo`.
+- Delete the VM: `vm delete vm-demo`.
+
+Before `vm reset` and `vm delete` remove anything, they check `~/kancha` for work that exists only
+in the VM. Examples are uncommitted changes, untracked files and commits that are not pushed. If
+they find any, they list it and stop. Push or discard that work, or add `--force` to continue.
+Then type `vm-demo` to confirm.
 
 ## Next steps
 

@@ -29,7 +29,8 @@ usage: vm <command> [set]
   up <set>                 create or start the set's VM, log in, clone and set up its repos
   down <set>               stop the set's VM
   restart <set>            stop the set's VM, then start it
-  delete <set>             delete the set's VM after you type its name
+  delete <set> [--force]   delete the set's VM after you type its name
+  reset <set> [--force]    delete the set's VM and run 'vm up' again
   token <set>              replace the VM's forge tokens
   ssh <set> [command...]   open a shell in the VM, or run a command
   ssh-command <set>        print the ssh command that reaches the VM
@@ -489,16 +490,86 @@ cmd_restart() {
   cmd_up "$name"
 }
 
-cmd_delete() {
+at_risk() {
   name=$1
+  dirs=$(for url in $(repos "$name"); do url_repo "$url"; done | tr '\n' ' ')
+  in_vm "$name" "for d in $dirs; do
+    cd ~/\$d 2>/dev/null || continue
+    git fetch --quiet --all 2>/dev/null || echo \"note: could not fetch \$d; checking against its last fetch\" >&2
+    n=\$(git status --porcelain | grep -vc '^??')
+    [ \"\$n\" -eq 0 ] || echo \"\$d: \$n uncommitted changes\"
+    n=\$(git status --porcelain | grep -c '^??')
+    [ \"\$n\" -eq 0 ] || echo \"\$d: \$n untracked files\"
+    n=\$(git stash list | wc -l)
+    [ \"\$n\" -eq 0 ] || echo \"\$d: \$n stashes\"
+    n=\$(git log --branches --not --remotes --oneline | wc -l)
+    [ \"\$n\" -eq 0 ] || echo \"\$d: \$n commits on no remote branch\"
+  done" | tr -d '\r'
+  while read -r repo _ vm_mem; do
+    [ -n "$repo" ] || continue
+    pending=$(memory_pending "$name" "$repo" "$vm_mem")
+    case $pending in
+      "" | "0 0") ;;
+      *) echo "$repo: Claude memory not reviewed (${pending% *} new, ${pending#* } changed); run 'vm memory $name'" ;;
+    esac
+  done <<EOF
+$(memory_dirs "$name")
+EOF
+}
+
+confirm_destroy() {
+  name=$1
+  force=$2
+  action=$3
   set_file "$name" >/dev/null
-  [ -n "$(state "$name")" ] || die "$name has no VM"
-  [ -t 0 ] || die "delete needs a terminal to confirm"
+  st=$(state "$name")
+  [ -n "$st" ] || die "$name has no VM; run 'vm up $name'"
+  if [ "$st" != Running ]; then
+    echo "vm: starting $name to check its repos" >&2
+    limactl start --tty=false "$name" >/dev/null 2>&1 || die "could not start $name to check its repos"
+  fi
+  risk=$(at_risk "$name")
+  if [ -n "$risk" ]; then
+    echo "vm: $action $name would lose:" >&2
+    echo "$risk" | sed 's/^/  - /' >&2
+    [ "$force" = yes ] || die "not done; push, commit or review these, or add --force"
+  fi
+  [ -t 0 ] || die "$action needs a terminal to confirm"
   printf "This deletes the VM %s and everything in it. Type '%s' to confirm: " "$name" "$name" >&2
   read -r answer || answer=
-  [ "$answer" = "$name" ] || die "not deleted"
+  [ "$answer" = "$name" ] || die "not done"
+}
+
+parse_force() {
+  force=no
+  target=
+  for arg in "$@"; do
+    case $arg in
+      --force) force=yes ;;
+      -*) die "unknown option: $arg" ;;
+      *)
+        [ -z "$target" ] || usage
+        target=$arg
+        ;;
+    esac
+  done
+  [ -n "$target" ] || usage
+}
+
+cmd_delete() {
+  parse_force "$@"
+  confirm_destroy "$target" "$force" delete
+  limactl delete --force "$target"
+  echo "vm: revoke the tokens $target used, or let them expire"
+}
+
+cmd_reset() {
+  parse_force "$@"
+  name=$target
+  echo "vm: reset deletes $name and runs 'vm up $name', which asks for its tokens again" >&2
+  confirm_destroy "$name" "$force" reset
   limactl delete --force "$name"
-  echo "vm: revoke the tokens $name used, or let them expire"
+  cmd_up "$name"
 }
 
 cmd_token() {
@@ -577,6 +648,13 @@ status_vm() {
   echo "  - ssh: $(cmd_ssh_command "$name")"
 }
 
+memory_pending() {
+  in_vm "$1" "cd ~/$3 2>/dev/null || exit 0
+    find . -type f -print0 | sort -z | xargs -0r sha256sum |
+      awk 'NR == FNR { b[\$2] = \$1; next } !(\$2 in b) { n++ } (\$2 in b) && b[\$2] != \$1 { c++ }
+        END { printf \"%d %d\\n\", n, c }' ~/.config/kancha/memory/$2.sha256 -" | tr -d '\r'
+}
+
 status_claude() {
   name=$1
   echo
@@ -594,11 +672,12 @@ status_claude() {
     fi" | tr -d '\r'
   while read -r repo _ vm_mem; do
     [ -n "$repo" ] || continue
-    in_vm "$name" "cd ~/$vm_mem 2>/dev/null || { echo '  - $repo memory: none in the VM'; exit 0; }
-      find . -type f -print0 | sort -z | xargs -0r sha256sum |
-        awk 'NR == FNR { b[\$2] = \$1; next } !(\$2 in b) { n++ } (\$2 in b) && b[\$2] != \$1 { c++ }
-          END { if (n + c) printf \"  - $repo memory: %d new, %d changed; run vm memory $name\\n\", n, c
-                else print \"  - $repo memory: no changes to review\" }' ~/.config/kancha/memory/$repo.sha256 -" | tr -d '\r'
+    pending=$(memory_pending "$name" "$repo" "$vm_mem")
+    case $pending in
+      "") echo "  - $repo memory: none in the VM" ;;
+      "0 0") echo "  - $repo memory: no changes to review" ;;
+      *) echo "  - $repo memory: ${pending% *} new, ${pending#* } changed; run 'vm memory $name'" ;;
+    esac
   done <<EOF
 $(memory_dirs "$name")
 EOF
@@ -675,7 +754,7 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | restart | delete | token | ssh | status | memory | zed)
+  up | down | restart | delete | reset | token | ssh | status | memory | zed)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
     ;;
