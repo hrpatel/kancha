@@ -27,7 +27,7 @@ jobs:
 
       - name: Provision pins resolve
         run: |
-          pins=$(grep -oE '\b(glab|gh)@[0-9]+\.[0-9]+\.[0-9]+' provision/user.sh)
+          pins=$(grep -oE '\b(glab|gh|node)@[0-9]+\.[0-9]+\.[0-9]+' provision/user.sh)
           [ -n "$pins" ]
           mise install $pins
 

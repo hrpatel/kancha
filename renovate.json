@@ -43,6 +43,18 @@
     },
     {
       "customType": "regex",
+      "description": "node pin in user provisioning",
+      "managerFilePatterns": [
+        "/^provision/user\\.sh$/"
+      ],
+      "matchStrings": [
+        "\\bnode@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version"
+    },
+    {
+      "customType": "regex",
       "description": "Lima version used by CI",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yml$/"
