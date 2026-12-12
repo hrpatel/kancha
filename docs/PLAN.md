@@ -2,8 +2,7 @@
 
 What is left to build. Shipped parts move to the [README](../README.md) (usage) or [DESIGN](DESIGN.md) (rationale) and leave this file.
 
-This file is the plan of record until the repo has an issue tracker; each layer below then becomes
-one issue and this file shrinks away.
+All layers have shipped. What remains below can move to GitHub issues, and then this file goes.
 
 This repo is intended to be public, under the MIT licence (`LICENSE` added with the first push,
 after checking the employer IP policy covers personal tools). Keep internal hostnames, repo URLs and tokens out of it; they
