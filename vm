@@ -400,6 +400,16 @@ EOF
   done
 }
 
+trust_repos() {
+  name=$1
+  for url in $(repos "$name"); do
+    dir=$(url_repo "$url")
+    in_vm "$name" "umask 077; { cat ~/.claude.json 2>/dev/null || echo '{}'; } |
+      jq --arg p \"\$HOME/$dir\" '.projects[\$p].hasTrustDialogAccepted = true' >~/.claude.json.kancha &&
+      cat ~/.claude.json.kancha >~/.claude.json && rm ~/.claude.json.kancha" || die "could not mark ~/$dir as trusted in $name"
+  done
+}
+
 warn_drift() {
   dir=$(limactl list --format '{{.Dir}}' "$1")
   for src in "$2" "$base" "$root"/provision/*; do
@@ -431,6 +441,7 @@ cmd_up() {
   seed_memory "$name"
   login_hosts "$name" no
   clone_and_setup "$name"
+  trust_repos "$name"
 }
 
 cmd_down() {
