@@ -32,6 +32,8 @@ usage: vm <command> [set]
   delete <set>             delete the set's VM after you type its name
   token <set>              replace the VM's forge tokens
   ssh <set> [command...]   open a shell in the VM, or run a command
+  ssh-command <set>        print the ssh command that reaches the VM
+  zed <set> [repo]         open the set's repos, or one of them, in Zed
   status <set>             show the VM's state, resources and token expiry
   memory <set>             review the VM's Claude memory and copy it to the host
   ls                       list sets and their VM state
@@ -533,6 +535,44 @@ cmd_ssh() {
   in_vm_io "$name" "$@"
 }
 
+cmd_ssh_command() {
+  name=$1
+  set_file "$name" >/dev/null
+  [ -n "$(state "$name")" ] || die "$name has no VM; run 'vm up $name'"
+  echo "ssh -F $(lima_dir "$name")/ssh.config lima-$name"
+}
+
+cmd_zed() {
+  name=$1
+  want=${2:-}
+  require_running "$name"
+  command -v zed >/dev/null 2>&1 || die "zed not found; in Zed, run 'cli: install' from the command palette"
+  settings=$HOME/.config/zed/settings.json
+  if ! grep -Eq "\"host\"[[:space:]]*:[[:space:]]*\"lima-$name\"" "$settings" 2>/dev/null; then
+    cat >&2 <<EOF
+vm: Zed has no connection for lima-$name. Add this to $settings, then run 'vm zed $name' again:
+
+  "ssh_connections": [
+    { "host": "lima-$name", "args": ["-F", "$(lima_dir "$name")/ssh.config"], "nickname": "$name" }
+  ]
+
+If ssh_connections already exists, add only the entry inside its brackets.
+EOF
+    exit 1
+  fi
+  home=$(vm_home "$name")
+  dirs=$(for url in $(repos "$name"); do url_repo "$url"; done)
+  [ -n "$dirs" ] || die "$name has no repos"
+  set --
+  for dir in $dirs; do
+    if [ -z "$want" ] || [ "$want" = "$dir" ]; then
+      set -- "$@" "ssh://lima-$name$home/$dir"
+    fi
+  done
+  [ $# -gt 0 ] || die "$name has no repo $want; its repos: $(echo "$dirs" | tr '\n' ' ')"
+  zed "$@"
+}
+
 cmd_ls() {
   [ -d "$sets" ] || die "no sets directory: $sets"
   printf '%-24s %s\n' SET STATUS
@@ -550,9 +590,13 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | restart | delete | token | ssh | status | memory)
+  up | down | restart | delete | token | ssh | status | memory | zed)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
+    ;;
+  ssh-command)
+    [ $# -eq 1 ] || usage
+    cmd_ssh_command "$1"
     ;;
   help | -h | --help) usage ;;
   *) die "unknown command: $cmd" ;;

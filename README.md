@@ -79,6 +79,16 @@ The first `vm up` seeds the VM's memory for that repo from the host; after that 
 Point it at the repo's main checkout, not a worktree: Claude keys a repo's memory on its main
 checkout. Like `REPOS`, `MEMORY` applies when the VM is created.
 
+## Editors
+
+`vm zed <set>` opens every repo in the set in Zed over SSH; `vm zed <set> <repo>` opens one. It
+needs the `zed` CLI on `PATH` (in Zed, run `cli: install`) and a connection entry in Zed's
+`settings.json`. The first time, `vm zed` prints the entry to paste and stops; `vm` never edits
+Zed's settings or `~/.ssh/config`.
+
+`vm ssh-command <set>` prints an `ssh` command that reaches the VM, for other tools or
+`$(vm ssh-command <set>)`.
+
 ## Tokens
 
 `vm up` asks once per forge host that the VM is not yet logged in to. Input is hidden, piped into
@@ -98,6 +108,8 @@ VM deletes its only copy of each token; revoke them or let them expire.
 - `test/smoke.sh <set>` checks a running VM. Read-only.
 - `test/forge.sh <set>` pushes a throwaway branch, opens and closes a PR, and checks that a push to
   `main` is rejected. It writes to the remote, so run it on purpose.
+- `test/zed.sh <set>` checks `vm zed` with a stand-in `zed` and a temporary `HOME`, and
+  `vm ssh-command` against the VM.
 - `test/claude.sh <set>` runs `vm up`, checks the Claude config and memory in the VM, and checks
   that the host's `~/.claude` is unchanged. It edits files in the VM and restores them.
 
