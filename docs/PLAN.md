@@ -32,38 +32,6 @@ belong in your private set files.
 
 ---
 
-## Decisions
-
-### Agents
-- Claude Code CLI only, logged in **inside the VM** on first use (URL approved in the host
-  browser). The tool never handles that credential.
-- Default permission mode **auto**. No bypass mode.
-- Zed's Agent Panel runs in the host Zed process; using it against the VM works but is not the
-  sandboxed path.
-
-### Lifecycle
-- `vm reset` is `vm delete` then `vm up`. Both first check every repo in the set for uncommitted or
-  untracked changes, stashes, and commits not on any remote branch. They list them and refuse.
-  `--force` overrides after you type the VM name.
-- `vm down` has no guard.
-
----
-
-## Layers
-
-Each layer ships on its own with a check that proves it.
-
-| # | Layer | Done when |
-|---|---|---|
-| 7 | `vm reset`, repo guard on `reset` and `delete`, `--force` | Dirty, stashed and unpushed repos each block reset and delete; `--force` requires the typed name |
-
-(Numbering continues from layers 1 and 2, which are the first consumer repo's own changes. Layers 3
-to 6 have shipped.)
-
-Testing: a `test/` script against a real VM, like the earlier layers.
-
----
-
 ## To confirm during implementation
 
 - Git author identity for the agent's commits inside the VM.

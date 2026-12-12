@@ -89,6 +89,16 @@ Zed's settings or `~/.ssh/config`.
 `vm ssh-command <set>` prints an `ssh` command that reaches the VM, for other tools or
 `$(vm ssh-command <set>)`.
 
+## Delete and reset
+
+`vm delete <set>` deletes the VM. `vm reset <set>` deletes it and runs `vm up` again, which builds
+it from the current set, `base.yaml` and `provision/`, and asks for tokens again. Both first
+check each repo in the VM for uncommitted changes, untracked files, stashes, commits on no remote
+branch, and Claude memory not yet reviewed with `vm memory`. They fetch first, and start a stopped
+VM to look. Git-ignored files don't count. If anything is found, they list it and stop; `--force`
+goes ahead after listing it. Either way you type the VM's name to confirm. `vm down` only stops
+the VM and has no guard.
+
 ## Status
 
 `vm status <set>` shows the VM's state and resources, disk use, forwarded ports, drift, the Zed
@@ -118,6 +128,8 @@ VM deletes its only copy of each token; revoke them or let them expire.
   `main` is rejected. It writes to the remote, so run it on purpose.
 - `test/zed.sh <set>` checks `vm zed` with a stand-in `zed` and a temporary `HOME`, and
   `vm ssh-command` against the VM.
+- `test/guard.sh <set>` makes each kind of at-risk change in the first repo, checks that
+  `vm delete` and `vm reset` refuse, and undoes it. It never deletes the VM.
 - `test/claude.sh <set>` runs `vm up`, checks the Claude config and memory in the VM, and checks
   that the host's `~/.claude` is unchanged. It edits files in the VM and restores them.
 
