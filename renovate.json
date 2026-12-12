@@ -51,7 +51,8 @@
         "\\bnode@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
       "depNameTemplate": "node",
-      "datasourceTemplate": "node-version"
+      "datasourceTemplate": "node-version",
+      "versioningTemplate": "node"
     },
     {
       "customType": "regex",
@@ -96,6 +97,13 @@
         "major"
       ],
       "automerge": false
+    },
+    {
+      "description": "Node in the VM stays on LTS releases",
+      "matchDepNames": [
+        "node"
+      ],
+      "ignoreUnstable": true
     }
   ]
 }
