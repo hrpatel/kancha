@@ -92,4 +92,10 @@ else
 fi
 "$vm" ssh "$set" 'docker rm -f kancha-smoke-db' </dev/null >/dev/null 2>&1
 
+status=$("$vm" status "$set" 2>&1)
+for section in vm git claude; do
+  if echo "$status" | grep -q "^$section"; then pass "vm status has a $section section"; else flunk "vm status has a $section section"; fi
+done
+if echo "$status" | grep -q '^  - ssh: ssh -F '; then pass "vm status shows the ssh command"; else flunk "vm status shows the ssh command"; fi
+
 exit $fail

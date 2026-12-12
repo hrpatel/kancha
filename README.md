@@ -89,6 +89,14 @@ Zed's settings or `~/.ssh/config`.
 `vm ssh-command <set>` prints an `ssh` command that reaches the VM, for other tools or
 `$(vm ssh-command <set>)`.
 
+## Status
+
+`vm status <set>` shows the VM's state and resources, disk use, forwarded ports, drift, the Zed
+connection and the `ssh` command. When the VM runs, it adds each forge login and token expiry, a
+git summary per repo with changed lines, and a Claude section: version and login, when the config
+was last copied and how many files changed in the VM since, memory waiting for `vm memory`, and
+trusted repos.
+
 ## Tokens
 
 `vm up` asks once per forge host that the VM is not yet logged in to. Input is hidden, piped into

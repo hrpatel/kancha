@@ -34,7 +34,7 @@ usage: vm <command> [set]
   ssh <set> [command...]   open a shell in the VM, or run a command
   ssh-command <set>        print the ssh command that reaches the VM
   zed <set> [repo]         open the set's repos, or one of them, in Zed
-  status <set>             show the VM's state, resources and token expiry
+  status <set>             show the VM's state, resources, forge logins, token expiry and git status
   memory <set>             review the VM's Claude memory and copy it to the host
   ls                       list sets and their VM state
 
@@ -219,6 +219,17 @@ sum_of() {
   shasum -a 256 "$1" | cut -d' ' -f1
 }
 
+claude_sums() {
+  echo "find $claude_items -type f -print0 2>/dev/null | sort -z | xargs -0r sha256sum |
+    grep -Ev '  (skills/[.]trash|skills/synced|plugins/synced|plugins/store)/|  plugins/[^/]+[.]json\$'"
+}
+
+claude_changed() {
+  echo "test -f ~/.config/kancha/claude.sha256 || exit 0
+    cd ~/.claude || exit 0
+    $(claude_sums) | diff - ~/.config/kancha/claude.sha256 | sed -n 's/^[<>] [0-9a-f]*  //p' | sort -u"
+}
+
 sync_claude() {
   name=$1
   src=$HOME/.claude
@@ -226,17 +237,19 @@ sync_claude() {
   home=$(vm_home "$name")
   safe_path "$home"
   sums=.config/kancha/claude.sha256
-  in_vm "$name" "test -f ~/$sums || exit 0
-    cd ~/.claude || exit 0
-    find $claude_items -type f -print0 2>/dev/null | sort -z | xargs -0r sha256sum |
-      diff - ~/$sums | sed -n 's/^[<>] [0-9a-f]*  //p' | sort -u" |
-    while IFS= read -r f; do
+  changed=$(in_vm "$name" "$(claude_changed)" | tr -d '\r')
+  if [ -n "$changed" ]; then
+    count=$(echo "$changed" | wc -l | tr -d ' ')
+    echo "$changed" | head -5 | while IFS= read -r f; do
       warn ".claude/$f changed in $name since the last copy; overwriting it"
     done
+    [ "$count" -le 5 ] || warn "and $((count - 5)) more files under .claude changed in $name; overwriting them"
+  fi
   in_vm "$name" "mkdir -p ~/.claude ~/.config/kancha"
   for item in $claude_items; do
     if [ -e "$src/$item" ]; then
-      (cd "$src" && vm_rsync "$name" -a --delete "$item" "lima-$name:.claude/") ||
+      (cd "$src" && vm_rsync "$name" -a --delete --exclude=/skills/.trash --exclude=/skills/synced \
+        --exclude=/plugins/synced --exclude=/plugins/store "$item" "lima-$name:.claude/") ||
         die "could not copy ~/.claude/$item to $name"
     else
       in_vm "$name" "rm -rf ~/.claude/$item"
@@ -249,7 +262,7 @@ sync_claude() {
     { cat settings.json 2>/dev/null || echo '{}'; } |
       jq '.permissions.defaultMode = \"auto\" | .permissions.disableBypassPermissionsMode = \"disable\"' >settings.json.kancha &&
     mv settings.json.kancha settings.json &&
-    find $claude_items -type f -print0 2>/dev/null | sort -z | xargs -0r sha256sum >~/$sums" ||
+    $(claude_sums) >~/$sums" ||
     die "could not adjust the Claude config in $name"
 }
 
@@ -412,13 +425,23 @@ trust_repos() {
   done
 }
 
-warn_drift() {
-  dir=$(limactl list --format '{{.Dir}}' "$1")
+drifted() {
+  dir=$(lima_dir "$1")
   for src in "$2" "$base" "$root"/provision/*; do
     if [ "$src" -nt "$dir/lima.yaml" ]; then
-      warn "$src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply"
+      echo "$src"
     fi
   done
+}
+
+warn_drift() {
+  for src in $(drifted "$1" "$2"); do
+    warn "$src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply"
+  done
+}
+
+zed_connected() {
+  grep -Eq "\"host\"[[:space:]]*:[[:space:]]*\"lima-$1\"" "$HOME/.config/zed/settings.json" 2>/dev/null
 }
 
 cmd_up() {
@@ -502,6 +525,7 @@ cmd_status() {
     return
   fi
   limactl list "$name"
+  status_vm "$name" "$st"
   [ "$st" = Running ] || return 0
   for host in $(hosts "$(repos "$name")"); do
     echo
@@ -520,9 +544,70 @@ cmd_status() {
     changed=\$(git status --porcelain | grep -vc '^??' || true)
     untracked=\$(git status --porcelain | grep -c '^??' || true)
     stashed=\$(git stash list | wc -l)
+    lines=\$(git diff --numstat HEAD 2>/dev/null | awk '{ a += \$1; d += \$2 } END { printf \"+%d -%d\", a, d }')
     echo \"  \$d: \$branch\"
-    echo \"  - \$changed changed, \$untracked untracked, \$stashed stashed\"
+    echo \"  - \$changed changed (\$lines lines), \$untracked untracked, \$stashed stashed\"
   done"
+  status_claude "$name"
+}
+
+status_vm() {
+  name=$1
+  echo
+  echo "vm"
+  if [ "$2" = Running ]; then
+    echo "  - disk: $(in_vm "$name" "df -h / | awk 'NR == 2 { print \$3 \" of \" \$2 \" used\" }'" | tr -d '\r')"
+  fi
+  ports=$(limactl template yq "$(lima_dir "$name")/lima.yaml" '.portForwards[] | select(.ignore != true) |
+    [(.guestPortRange | join("-")), .hostIP, (.hostPortRange | join("-")), .proto] | join(" ")' 2>/dev/null |
+    awk '{ split($1, g, "-"); split($3, h, "-")
+      printf "%sguest %s -> %s:%s%s", sep, (g[1] == g[2]) ? g[1] : $1, $2, (h[1] == h[2]) ? h[1] : $3,
+        ($4 == "any" || $4 == "tcp") ? "" : " " $4
+      sep = ", " }')
+  echo "  - ports: ${ports:-none}"
+  drift=$(for src in $(drifted "$name" "$(set_file "$name")"); do basename "$src"; done | tr '\n' ' ')
+  if [ -n "$drift" ]; then
+    echo "  - drift: ${drift% } changed since the VM was created"
+  fi
+  if zed_connected "$name"; then
+    echo "  - zed: connection entry present"
+  else
+    echo "  - zed: no connection entry; run 'vm zed $name'"
+  fi
+  echo "  - ssh: $(cmd_ssh_command "$name")"
+}
+
+status_claude() {
+  name=$1
+  echo
+  echo "claude"
+  in_vm "$name" "v=\$(claude --version 2>/dev/null | cut -d' ' -f1)
+    if [ -z \"\$v\" ]; then echo '  - not installed'; exit 0; fi
+    login=\$(claude auth status 2>/dev/null | jq -r 'if .loggedIn then \"logged in (\" + .authMethod + \")\" else \"not logged in\" end' 2>/dev/null)
+    echo \"  - Claude Code \$v, \${login:-login state unknown}\"
+    if [ -f ~/.config/kancha/claude.sha256 ]; then
+      when=\$(date -r ~/.config/kancha/claude.sha256 '+%Y-%m-%d %H:%M')
+      n=\$($(claude_changed) | wc -l)
+      echo \"  - config: copied \$when; \$n files changed in the VM since\"
+    else
+      echo '  - config: never copied'
+    fi" | tr -d '\r'
+  while read -r repo _ vm_mem; do
+    [ -n "$repo" ] || continue
+    in_vm "$name" "cd ~/$vm_mem 2>/dev/null || { echo '  - $repo memory: none in the VM'; exit 0; }
+      find . -type f -print0 | sort -z | xargs -0r sha256sum |
+        awk 'NR == FNR { b[\$2] = \$1; next } !(\$2 in b) { n++ } (\$2 in b) && b[\$2] != \$1 { c++ }
+          END { if (n + c) printf \"  - $repo memory: %d new, %d changed; run vm memory $name\\n\", n, c
+                else print \"  - $repo memory: no changes to review\" }' ~/.config/kancha/memory/$repo.sha256 -" | tr -d '\r'
+  done <<EOF
+$(memory_dirs "$name")
+EOF
+  dirs=$(for url in $(repos "$name"); do url_repo "$url"; done | tr '\n' ' ')
+  trusted=$(in_vm "$name" "for d in $dirs; do
+      jq -e --arg p \"\$HOME/\$d\" '.projects[\$p].hasTrustDialogAccepted == true' ~/.claude.json >/dev/null 2>&1 && echo \$d
+    done" | tr -d '\r' | tr '\n' ' ')
+  trusted=${trusted% }
+  echo "  - trusted: ${trusted:-none}"
 }
 
 cmd_ssh() {
@@ -548,7 +633,7 @@ cmd_zed() {
   require_running "$name"
   command -v zed >/dev/null 2>&1 || die "zed not found; in Zed, run 'cli: install' from the command palette"
   settings=$HOME/.config/zed/settings.json
-  if ! grep -Eq "\"host\"[[:space:]]*:[[:space:]]*\"lima-$name\"" "$settings" 2>/dev/null; then
+  if ! zed_connected "$name"; then
     cat >&2 <<EOF
 vm: Zed has no connection for lima-$name. Add this to $settings, then run 'vm zed $name' again:
 
