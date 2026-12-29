@@ -26,6 +26,7 @@ usage() {
   cat >&2 <<EOF
 usage: vm <command> [set]
 
+  new <set> [options]      write a new set file, or replace one (see below)
   up <set>                 create or start the set's VM, log in, clone and set up its repos
   down <set>               stop the set's VM
   restart <set>            stop the set's VM, then start it
@@ -40,6 +41,15 @@ usage: vm <command> [set]
   ls                       list sets and their VM state
 
 Sets are read from \$KANCHA_SETS (default ~/.config/kancha/sets).
+
+new options (each one skips its prompt):
+  --repo URL               https:// repo to clone; repeatable
+  --port GUEST:HOST        forward a guest port to 127.0.0.1:HOST; repeatable
+  --memory REPO=PATH       share Claude memory with the host checkout PATH; repeatable
+  --cpus N                 default 2
+  --memory-size SIZE       default 4GiB
+  --disk SIZE              default 40GiB
+  --replace                replace an existing set file without asking
 EOF
   exit 2
 }
@@ -82,15 +92,19 @@ in_vm() {
   in_vm_io "$@" </dev/null
 }
 
+check_repo_url() {
+  case $1 in
+    https://*/*) ;;
+    *) die "repo URL must be https://host/path: $1" ;;
+  esac
+  case $1 in
+    *[!A-Za-z0-9._/:@-]*) die "unexpected characters in repo URL: $1" ;;
+  esac
+}
+
 repos() {
   for url in $(in_vm "$1" 'cat ~/.config/kancha/repos 2>/dev/null || true'); do
-    case $url in
-      https://*/*) ;;
-      *) die "repo URL must be https://host/path: $url" ;;
-    esac
-    case $url in
-      *[!A-Za-z0-9._/:@-]*) die "unexpected characters in repo URL: $url" ;;
-    esac
+    check_repo_url "$url"
     echo "$url"
   done
 }
@@ -699,6 +713,277 @@ cmd_ssh() {
   in_vm_io "$name" "$@"
 }
 
+# vm new: generate a set file from examples/sets/example.yaml.
+
+# A set file is only readable by limactl once merged over base.yaml.
+set_value() {
+  tmp=$(mktemp)
+  { printf 'base: %s\n' "$base"; cat "$1"; } >"$tmp"
+  limactl template yq "$tmp" "$2" 2>/dev/null
+  rc=$?
+  rm -f "$tmp"
+  return $rc
+}
+
+check_port() {
+  case $1 in
+    "" | *[!0-9]*) die "port must be a number: $1" ;;
+  esac
+  [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || die "port out of range (1-65535): $1"
+}
+
+check_size() {
+  printf '%s\n' "$2" | grep -Eq '^[0-9]+(\.[0-9]+)?[KMGT]i?B?$' || die "$1 must be a size such as 4GiB: $2"
+}
+
+# Host ports that the other sets already forward.
+other_host_ports() {
+  for other in "$sets"/*.yaml; do
+    [ -e "$other" ] || continue
+    [ "$other" != "$1" ] || continue
+    set_value "$other" '.portForwards[] | select(.hostPort) | .hostPort' || true
+  done
+}
+
+check_ports() {
+  taken=$(other_host_ports "$2")
+  seen=
+  for pair in $1; do
+    case $pair in
+      *:*:* | *:) die "port must be GUEST:HOST: $pair" ;;
+      *:*) ;;
+      *) die "port must be GUEST:HOST: $pair" ;;
+    esac
+    guest=${pair%%:*}
+    host=${pair#*:}
+    check_port "$guest"
+    check_port "$host"
+    for t in $seen; do
+      [ "$t" != "$host" ] || die "host port $host is listed twice"
+    done
+    seen="$seen $host"
+    for t in $taken; do
+      [ "$t" != "$host" ] || die "host port $host is already forwarded by another set"
+    done
+    case " $3 " in
+      *" $pair "*) continue ;;
+    esac
+    if nc -z 127.0.0.1 "$host" >/dev/null 2>&1; then
+      die "host port $host is already in use on this machine"
+    fi
+  done
+}
+
+check_memory_map() {
+  for entry in $1; do
+    case $entry in
+      *=*) ;;
+      *) die "memory entry must be REPO=PATH: $entry" ;;
+    esac
+    repo=${entry%%=*}
+    path=${entry#*=}
+    case $repo in
+      "" | *[!A-Za-z0-9._-]*) die "invalid repo name in memory entry: $repo" ;;
+    esac
+    printf '%s\n' "$2" | grep -qxF "$repo" || die "memory entry names a repo that is not in the set: $repo"
+    case $path in
+      \~ | \~/* | /*) ;;
+      *) die "memory path must be absolute or start with ~/: $path" ;;
+    esac
+    case $path in
+      *[!A-Za-z0-9._/~-]*) die "unexpected characters in memory path: $path" ;;
+    esac
+  done
+}
+
+# Collapse runs of whitespace; called unquoted on purpose.
+squash() {
+  echo "$*"
+}
+
+# Drop carried-over memory entries whose repo left the set.
+prune_memory() {
+  kept=
+  for entry in $1; do
+    if printf '%s\n' "$2" | grep -qxF "${entry%%=*}"; then
+      kept="$kept $entry"
+    else
+      warn "dropping memory entry for a repo no longer in the set: $entry"
+    fi
+  done
+  # shellcheck disable=SC2086
+  squash $kept
+}
+
+# ask PROMPT DEFAULT: sets $answer. Enter takes the default; "none" clears it.
+ask() {
+  if [ -n "$2" ]; then
+    printf '%s [%s]: ' "$1" "$2" >&2
+  else
+    printf '%s: ' "$1" >&2
+  fi
+  read -r answer || answer=
+  [ -n "$answer" ] || answer=$2
+  [ "$answer" != none ] || answer=
+}
+
+render_set() {
+  KN_FWD=$5 awk -v cpus="$1" -v msize="$2" -v disk="$3" -v repos="$4" -v memmap="$6" '
+    inpf && /^(- guestPort:|  (hostPort|hostIP|guestPortRange|hostPortRange|proto):)/ { next }
+    { inpf = 0 }
+    /^cpus: /   { print "cpus: " cpus; n++; next }
+    /^memory: / { print "memory: " msize; n++; next }
+    /^disk: /   { print "disk: " disk; n++; next }
+    /^  REPOS: / { print "  REPOS: \"" repos "\""; n++; next }
+    /^  # MEMORY: / {
+      if (memmap != "") print "  MEMORY: \"" memmap "\""; else print
+      n++; next
+    }
+    /^portForwards:/ {
+      fwd = ENVIRON["KN_FWD"]
+      if (fwd == "") print "portForwards: []"
+      else {
+        print "portForwards:"
+        m = split(fwd, pairs, " ")
+        for (i = 1; i <= m; i++) {
+          split(pairs[i], hp, ":")
+          print "- guestPort: " hp[1]
+          print "  hostPort: " hp[2]
+          print "  hostIP: 127.0.0.1"
+        }
+      }
+      inpf = 1; n++; next
+    }
+    { print }
+    END { if (n != 6) { print "vm: examples/sets/example.yaml no longer matches what vm new expects" > "/dev/stderr"; exit 1 } }
+  ' "$root/examples/sets/example.yaml"
+}
+
+cmd_new() {
+  name=$1
+  shift
+  check_name "$name"
+  in_repos='' in_ports='' in_memory='' cpus='' msize='' disk='' replace=0
+  have_repos=0 have_ports=0 have_memory=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --repo | --port | --memory | --cpus | --memory-size | --disk)
+        [ $# -ge 2 ] || die "$1 needs a value"
+        ;;
+    esac
+    case $1 in
+      --repo) in_repos="$in_repos $2" have_repos=1 ;;
+      --port) in_ports="$in_ports $2" have_ports=1 ;;
+      --memory) in_memory="$in_memory $2" have_memory=1 ;;
+      --cpus) cpus=$2 ;;
+      --memory-size) msize=$2 ;;
+      --disk) disk=$2 ;;
+      --replace)
+        replace=1
+        shift
+        continue
+        ;;
+      *) die "unknown option for new: $1" ;;
+    esac
+    shift 2
+  done
+
+  f=$sets/$name.yaml
+  d_repos='' d_ports='' d_memory='' d_cpus=2 d_msize=4GiB d_disk=40GiB
+  if [ -e "$f" ]; then
+    if [ "$replace" = 0 ]; then
+      [ -t 0 ] || die "$f exists; pass --replace to replace it"
+      printf 'Replace %s? [y/N]: ' "$f" >&2
+      read -r answer || answer=
+      case $answer in
+        y | Y | yes) ;;
+        *) die "not replaced" ;;
+      esac
+    fi
+    if set_value "$f" '.cpus' >/dev/null; then
+      d_repos=$(set_value "$f" '.param.REPOS // ""')
+      d_memory=$(set_value "$f" '.param.MEMORY // ""')
+      d_cpus=$(set_value "$f" '.cpus')
+      d_msize=$(set_value "$f" '.memory')
+      d_disk=$(set_value "$f" '.disk')
+      d_ports=$(set_value "$f" '.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)' | tr '\n' ' ')
+      d_ports=${d_ports% }
+    else
+      warn "could not read the values in $f; asking without defaults"
+    fi
+    warn "a replacement drops keys this command does not ask about; the backup keeps them"
+  fi
+
+  if [ "$have_repos" = 0 ]; then
+    in_repos=$d_repos
+    if [ -t 0 ]; then
+      ask "Repo URLs, space-separated https:// (required)" "$d_repos"
+      in_repos=$answer
+    fi
+  fi
+  if [ "$have_ports" = 0 ]; then
+    in_ports=$d_ports
+    if [ -t 0 ]; then
+      ask "Ports to forward as GUEST:HOST, space-separated (Enter for none)" "$d_ports"
+      in_ports=$answer
+    fi
+  fi
+  if [ "$have_memory" = 0 ]; then
+    in_memory=$d_memory
+    if [ -t 0 ]; then
+      ask "Claude memory to share as REPO=HOST_CHECKOUT, space-separated (Enter for none)" "$d_memory"
+      in_memory=$answer
+    fi
+  fi
+  [ -n "$cpus" ] || cpus=$d_cpus
+  [ -n "$msize" ] || msize=$d_msize
+  [ -n "$disk" ] || disk=$d_disk
+
+  # shellcheck disable=SC2086
+  {
+    in_repos=$(squash $in_repos)
+    in_ports=$(squash $in_ports)
+    in_memory=$(squash $in_memory)
+  }
+
+  [ -n "$in_repos" ] || die "at least one repo URL is required (--repo)"
+  for url in $in_repos; do
+    check_repo_url "$url"
+  done
+  check_clashes "$in_repos"
+  names=$(for url in $in_repos; do url_repo "$url"; done)
+  if [ "$have_memory" = 0 ] && [ "$in_memory" = "$d_memory" ]; then
+    in_memory=$(prune_memory "$in_memory" "$names")
+  fi
+  check_ports "$in_ports" "$f" "$d_ports"
+  check_memory_map "$in_memory" "$names"
+  case $cpus in
+    "" | *[!0-9]*) die "cpus must be a whole number: $cpus" ;;
+  esac
+  [ "$cpus" -ge 1 ] || die "cpus must be at least 1: $cpus"
+  check_size memory-size "$msize"
+  check_size disk "$disk"
+
+  mkdir -p "$sets"
+  tmp=$(mktemp "$sets/.new.XXXXXX")
+  if ! render_set "$cpus" "$msize" "$disk" "$in_repos" "$in_ports" "$in_memory" >"$tmp"; then
+    rm -f "$tmp"
+    exit 1
+  fi
+  if [ -e "$f" ]; then
+    bak=$f.$(date +%Y%m%d%H%M%S).bak
+    cp -p "$f" "$bak"
+    echo "vm: backed up the old set to $bak"
+  fi
+  mv "$tmp" "$f"
+  echo "vm: wrote $f"
+  if [ -n "$(state "$name")" ]; then
+    warn "$name already has a VM; the new file applies only after 'vm delete $name' then 'vm up $name'"
+  else
+    echo "vm: next, run 'vm up $name'"
+  fi
+}
+
 cmd_ssh_command() {
   name=$1
   set_file "$name" >/dev/null
@@ -754,7 +1039,7 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | restart | delete | reset | token | ssh | status | memory | zed)
+  up | down | restart | delete | reset | token | ssh | status | memory | zed | new)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
     ;;
