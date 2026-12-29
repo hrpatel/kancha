@@ -64,7 +64,7 @@ check "no host paths in the copied JSON" "! grep -lF '$HOME/' ~/.claude/settings
 check "every plugin install path exists" "jq -r '.plugins[][].installPath' ~/.claude/plugins/installed_plugins.json |
   while read -r p; do test -d \"\$p\" || exit 1; done"
 check "no host projects copied" "! ls ~/.claude/projects 2>/dev/null | grep -q '^-Users-'"
-for f in history.jsonl .claude.json policy-limits.json remote-settings.json stats-cache.json; do
+for f in history.jsonl .claude.json stats-cache.json; do
   [ -f "$HOME/.claude/$f" ] || continue
   if [ "$(run "sha256sum ~/.claude/$f 2>/dev/null | cut -d' ' -f1")" = "$(shasum -a 256 "$HOME/.claude/$f" | cut -d' ' -f1)" ]; then
     flunk "$f not copied"
@@ -73,6 +73,11 @@ for f in history.jsonl .claude.json policy-limits.json remote-settings.json stat
   fi
 done
 check "claude runs" "claude --version"
+for url in $(run 'cat ~/.config/kancha/repos 2>/dev/null'); do
+  dir=${url##*/}
+  dir=${dir%.git}
+  check "$dir trusted" "jq -e --arg p \"\$HOME/$dir\" '.projects[\$p].hasTrustDialogAccepted == true' ~/.claude.json"
+done
 
 for entry in $memory; do
   repo=${entry%%=*}

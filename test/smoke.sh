@@ -48,6 +48,7 @@ check "docker run hello-world" 'docker run --rm hello-world'
 check "mise installed" 'mise --version'
 check "glab installed" 'glab --version'
 check "gh installed" 'gh --version'
+check "node installed" 'node --version'
 check "claude installed" 'claude --version'
 
 repos=$("$vm" ssh "$set" 'cat ~/.config/kancha/repos 2>/dev/null' </dev/null | tr -d '\r')
@@ -90,5 +91,11 @@ else
   pass "unlisted guest port 5432 refused on host"
 fi
 "$vm" ssh "$set" 'docker rm -f kancha-smoke-db' </dev/null >/dev/null 2>&1
+
+status=$("$vm" status "$set" 2>&1)
+for section in vm git claude; do
+  if echo "$status" | grep -q "^$section"; then pass "vm status has a $section section"; else flunk "vm status has a $section section"; fi
+done
+if echo "$status" | grep -q '^  - ssh: ssh -F '; then pass "vm status shows the ssh command"; else flunk "vm status shows the ssh command"; fi
 
 exit $fail

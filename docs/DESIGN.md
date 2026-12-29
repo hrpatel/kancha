@@ -27,7 +27,7 @@ Why the sandbox is shaped the way it is.
   first and uses the first match.
 - **Bot tokens and a protected `main`.** The agent pushes branches and opens PRs or MRs with a
   narrowly scoped token; only a human merges.
-- **Tool updates wait a week.** Renovate proposes a new glab, gh or shellcheck only once the
+- **Tool updates wait a week.** Renovate proposes a new glab, gh, node or shellcheck only once the
   release is 7 days old. These binaries handle the VM's tokens, so a pulled or compromised release
   should surface first.
 - **Claude config is pushed, never mounted.** `vm up` copies an allowlist of `~/.claude` into the
@@ -41,3 +41,12 @@ Why the sandbox is shaped the way it is.
   `vm memory` shows every new or changed file as a diff, with control characters made visible, and
   writes nothing until you agree. Text the agent read can then reach your host Claude only past
   you. Conflicts are skipped, not merged, and deletions are never applied.
+- **Editors connect with Lima's own SSH config.** `vm zed` points Zed at `~/.lima/<set>/ssh.config`
+  through a Zed connection entry with `-F`, instead of including Lima's config in
+  `~/.ssh/config`, which every host `ssh` and `git` reads. `vm` prints the entry rather than writing
+  it, because Zed's settings file is JSON with comments that a script would mangle.
+- **Deleting a VM checks what only the VM holds.** The VM is the only copy of its clones' local
+  work and its Claude memory, so `vm delete` and `vm reset` look for anything not yet pushed or
+  reviewed and refuse. `--force` still lists it, so you never lose work you did not see.
+- **Agents run in the VM, not the editor.** Zed's Agent Panel runs in the host Zed process. It can
+  work against the VM over SSH, but with the host's access, so it is not the sandboxed path.

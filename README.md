@@ -76,7 +76,8 @@ Every `vm up` copies `CLAUDE.md`, `settings.json`, `keybindings.json`, `skills/`
 `hooks/`, `agents/` and `tools/` from the host's `~/.claude` into the VM, replacing the VM's copy.
 It warns by name about any file changed in the VM since the last copy. The VM always runs in auto
 permission mode with bypass mode disabled. Host hooks that call macOS-only tools may fail in the
-VM. Log in by running `claude` in the VM; it prints a URL to approve in your host browser.
+VM. Each cloned repo is marked trusted, so `claude` doesn't ask when started in `~/<repo>`. Log in
+by running `claude` in the VM; it prints a URL to approve in your host browser.
 
 To share a repo's memory, map it to its host checkout in the set:
 
@@ -89,6 +90,34 @@ The first `vm up` seeds the VM's memory for that repo from the host; after that 
 `vm memory <set>` shows what changed there as diffs and copies it to the host only if you agree.
 Point it at the repo's main checkout, not a worktree: Claude keys a repo's memory on its main
 checkout. Like `REPOS`, `MEMORY` applies when the VM is created.
+
+## Editors
+
+`vm zed <set>` opens every repo in the set in Zed over SSH; `vm zed <set> <repo>` opens one. It
+needs the `zed` CLI on `PATH` (in Zed, run `cli: install`) and a connection entry in Zed's
+`settings.json`. The first time, `vm zed` prints the entry to paste and stops; `vm` never edits
+Zed's settings or `~/.ssh/config`.
+
+`vm ssh-command <set>` prints an `ssh` command that reaches the VM, for other tools or
+`$(vm ssh-command <set>)`.
+
+## Delete and reset
+
+`vm delete <set>` deletes the VM. `vm reset <set>` deletes it and runs `vm up` again, which builds
+it from the current set, `base.yaml` and `provision/`, and asks for tokens again. Both first
+check each repo in the VM for uncommitted changes, untracked files, stashes, commits on no remote
+branch, and Claude memory not yet reviewed with `vm memory`. They fetch first, and start a stopped
+VM to look. Git-ignored files don't count. If anything is found, they list it and stop; `--force`
+goes ahead after listing it. Either way you type the VM's name to confirm. `vm down` only stops
+the VM and has no guard.
+
+## Status
+
+`vm status <set>` shows the VM's state and resources, disk use, forwarded ports, drift, the Zed
+connection and the `ssh` command. When the VM runs, it adds each forge login and token expiry, a
+git summary per repo with changed lines, and a Claude section: version and login, when the config
+was last copied and how many files changed in the VM since, memory waiting for `vm memory`, and
+trusted repos.
 
 ## Tokens
 
@@ -111,6 +140,10 @@ VM deletes its only copy of each token; revoke them or let them expire.
 - `test/smoke.sh <set>` checks a running VM. Read-only.
 - `test/forge.sh <set>` pushes a throwaway branch, opens and closes a PR, and checks that a push to
   `main` is rejected. It writes to the remote, so run it on purpose.
+- `test/zed.sh <set>` checks `vm zed` with a stand-in `zed` and a temporary `HOME`, and
+  `vm ssh-command` against the VM.
+- `test/guard.sh <set>` makes each kind of at-risk change in the first repo, checks that
+  `vm delete` and `vm reset` refuse, and undoes it. It never deletes the VM.
 - `test/claude.sh <set>` runs `vm up`, checks the Claude config and memory in the VM, and checks
   that the host's `~/.claude` is unchanged. It edits files in the VM and restores them.
 
