@@ -442,7 +442,13 @@ trust_repos() {
 }
 
 # What `vm update` applies. Everything else needs `vm reset`.
-applied_keys='.cpus, .memory, .disk, (.portForwards | to_json(0)), ([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)] | join(" "))'
+# Forwards are compared as JSON. Lima takes the first rule that matches, so order counts, except when
+# the rules cannot overlap: one catch-all ignore rule last, every other rule a single port, each guest
+# port used once. Then the rules are sorted first, and a reorder is not a change.
+# shellcheck disable=SC2016
+port_json='.portForwards as $all | ($all | .[:-1]) as $rules | ($all | .[-1]) as $last | (if ($last.ignore == true) and (($rules | map(select(.ignore == true)) | length) == 0) and (($rules | map(.guestPortRange | .[1] - .[0]) | map(select(. != 0)) | length) == 0) and (($rules | map(.guestPort) | unique | length) == ($rules | length)) then (($rules | sort_by(.guestPort)) + [$last]) else $all end) | to_json(0)'
+port_summary='([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)] | join(" "))'
+applied_keys=".cpus, .memory, .disk, ($port_json), $port_summary"
 other_keys='del(.cpus, .memory, .disk, .portForwards)'
 
 nth() {
@@ -539,7 +545,7 @@ warn_drift() {
   else
     ref=$(lima_dir "$name")/lima.yaml
     if [ "$f" -nt "$ref" ]; then
-      warn "$f changed since $name was created; 'vm update $name' applies cpus, memory, disk and ports, 'vm reset $name' applies the rest"
+      warn "$f is newer than $name's config, which has no snapshot to compare; keys other than cpus, memory, disk and ports may differ, and only 'vm reset $name' applies them"
     fi
   fi
   for src in "$base" "$root"/provision/*; do

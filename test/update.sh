@@ -160,6 +160,21 @@ upd run
 says "already has the cpus, memory, disk and ports" "drift is cleared after the update"
 if grep -q "changed in keys" "$work/out"; then flunk "no residual drift after the update"; else pass "no residual drift after the update"; fi
 
+# Forwards that only changed order are not a change, unless order can matter.
+mkvm order Running --port 3000:3601 --port 4000:3602
+edit_set order --port 4000:3602 --port 3000:3601
+upd order
+check "$rc" 0 "a reordered port list exits 0"
+says "already has the cpus, memory, disk and ports" "a reordered port list is not a change"
+no_calls "a reordered port list touches nothing"
+edit_set order --port 4000:3602 --port 3000:3603
+upd order
+says "portForwards: 3000:3601 4000:3602 -> 4000:3602 3000:3603" "a reorder with a real change is reported"
+mkvm same Running --port 3000:3611 --port 3000:3612
+edit_set same --port 3000:3612 --port 3000:3611
+upd same
+says "portForwards" "reordering rules for one guest port is a change"
+
 # Resources, with a stopped VM: no prompt, no stop, no start.
 mkvm res Stopped
 edit_set res --cpus 3 --memory-size 6GiB --disk 60GiB
@@ -235,6 +250,15 @@ edit_set old --cpus 5
 upd old
 check "$rc" 0 "update works without a snapshot"
 check "$(vmval old '.cpus')" 5 "cpus applied without a snapshot"
+upd old
+says "already has the cpus, memory, disk and ports" "no snapshot: nothing left to update"
+mkvm legacy Stopped
+rm "$FAKE_LIMA/legacy/kancha-set.yaml"
+sleep 1
+touch "$KANCHA_SETS/legacy.yaml"
+upd legacy
+says "has no snapshot to compare" "no snapshot: a newer set file is reported without a promise"
+says "only 'vm reset legacy' applies them" "no snapshot: reset is named"
 
 # Prompts.
 if command -v expect >/dev/null 2>&1; then
