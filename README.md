@@ -30,9 +30,21 @@ New here? Follow the [quick start](docs/QUICKSTART.md) to run a VM in a few minu
 ## Sets
 
 A set is a Lima YAML file named after the VM it creates, in `~/.config/kancha/sets/<name>.yaml`
-(override the directory with `KANCHA_SETS`). Start from
-[examples/sets/example.yaml](examples/sets/example.yaml). Sets are private: keep them out of this
-repo and out of the repos they clone.
+(override the directory with `KANCHA_SETS`). Sets are private: keep them out of this repo and out
+of the repos they clone.
+
+Generate one with `vm new <name>`. It asks for the repos, the ports to forward and the Claude memory
+to share, builds the file from [examples/sets/example.yaml](examples/sets/example.yaml), and checks
+the answers before it writes anything: repo URLs, ports (including clashes with other sets and with
+what is listening on the host) and sizes. Each flag skips its prompt (`vm help` lists them), so it
+also runs without a terminal: `vm new api --repo https://github.com/<owner>/<repo>.git --port
+3000:3001`. It stops after writing the file; run `vm up <name>` when you are ready. You can also
+copy the example by hand.
+
+If the set exists, `vm new` offers to replace it, asking first (or take `--replace`). It re-asks with
+the old values as defaults, keeps the old file as `<name>.yaml.<timestamp>.bak`, and drops any key it
+does not ask about; the backup keeps them. It never touches the VM, so a replaced set applies only
+after `vm delete <name>` and `vm up <name>`.
 
 `vm up` merges the set over this repo's `base.yaml`, so a set must not have its own `base:` key.
 `disk` is a ceiling; the disk image is sparse and grows as the VM uses it.
@@ -94,6 +106,8 @@ VM deletes its only copy of each token; revoke them or let them expire.
 
 ## Tests
 
+- `test/new.sh` runs `vm new` against a temporary sets directory. It needs `limactl` and, for the
+  prompts, `expect`. It touches no VM.
 - `test/smoke.sh <set>` checks a running VM. Read-only.
 - `test/forge.sh <set>` pushes a throwaway branch, opens and closes a PR, and checks that a push to
   `main` is rejected. It writes to the remote, so run it on purpose.

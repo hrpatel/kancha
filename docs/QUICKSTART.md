@@ -25,5 +25,5 @@ first boot downloads an image and installs packages, so allow several minutes.
    log in to Claude Code; it prints a URL to approve in your host browser.
 6. Stop it with `vm down try`, or remove it with `vm delete try`.
 
-To use your own repos, copy [examples/sets/example.yaml](../examples/sets/example.yaml), set `REPOS`,
-and read the [README](../README.md#sets). Private repos need a token, covered under [Tokens](../README.md#tokens).
+To use your own repos, run `vm new <set> --repo <https URL>`, then read the
+[README](../README.md#sets). Private repos need a token, covered under [Tokens](../README.md#tokens).
