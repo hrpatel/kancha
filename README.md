@@ -50,8 +50,18 @@ after `vm delete <name>` and `vm up <name>`.
 `vm up` merges the set over this repo's `base.yaml`, so a set must not have its own `base:` key.
 `disk` is a ceiling; the disk image is sparse and grows as the VM uses it.
 
-Lima copies the merged config when it creates the VM. Later edits to the set, `base.yaml` or
-`provision/` apply only to a new VM; `vm up` warns when any of them has drifted.
+Lima copies the merged config when it creates the VM, so an edit to the set does not reach an
+existing VM by itself. `vm up` warns about each change, such as
+`portForwards: 8096:8096 -> 6262:6262`.
+
+`vm update <name>` applies `cpus`, `memory`, `disk` (grow only) and `portForwards` to the existing
+VM and keeps its clones, tokens and Claude memory. It checks the new values first, shows the
+change, and asks before it stops a running VM (`--force` skips the question), then restarts it. A
+disk cannot shrink, so a smaller `disk` is skipped with a warning. Everything else needs
+`vm reset <name>`, which `vm update` and `vm up` name in their warnings: other keys in the set
+(including `param`, so `REPOS` and `MEMORY`), `base.yaml` and `provision/`. `vm up` saves a copy
+of the set in the VM's Lima folder (`kancha-set.yaml`) to tell them apart. A VM made before that
+has no copy, so it only gets a warning that the set file changed.
 
 List repos in `param: REPOS` as space-separated `https://` URLs. Forward only the ports you need,
 bound to `127.0.0.1`, on host ports that don't collide with your own dev stack (guest 3000 to host
@@ -136,6 +146,9 @@ VM deletes its only copy of each token; revoke them or let them expire.
 
 ## Tests
 
+- `test/update.sh` runs `vm update` against fake VMs: Lima's own `edit` and `yq` work on a
+  `lima.yaml` in a temporary folder, and every other `limactl` call only logs. It needs `limactl`
+  and, for the prompts, `expect`. It touches no real VM.
 - `test/new.sh` runs `vm new` against a temporary sets directory. It needs `limactl` and, for the
   prompts, `expect`. It touches no VM.
 - `test/smoke.sh <set>` checks a running VM. Read-only.
