@@ -822,9 +822,36 @@ ask() {
   else
     printf '%s: ' "$1" >&2
   fi
-  read -r answer || answer=
+  read -r answer || die "no input"
   [ -n "$answer" ] || answer=$2
   [ "$answer" != none ] || answer=
+}
+
+# ask_valid PROMPT DEFAULT VALIDATOR [ARG...]: ask until VALIDATOR accepts the answer.
+# VALIDATOR gets the answer first, then ARGs. It runs in a subshell, so its die ends only
+# that attempt: the message is already printed and the question is asked again.
+ask_valid() {
+  prompt=$1
+  default=$2
+  validator=$3
+  shift 3
+  while :; do
+    ask "$prompt" "$default"
+    # shellcheck disable=SC2086
+    answer=$(squash $answer)
+    if ("$validator" "$answer" "$@"); then
+      return 0
+    fi
+  done
+}
+
+# The repo list as one answer: required, each URL valid, no two with the same name.
+check_repos_answer() {
+  [ -n "$1" ] || die "at least one repo URL is required (--repo)"
+  for url in $1; do
+    check_repo_url "$url"
+  done
+  check_clashes "$1"
 }
 
 render_set() {
@@ -914,24 +941,32 @@ cmd_new() {
     warn "a replacement drops keys this command does not ask about; the backup keeps them"
   fi
 
+  # Prompted answers are checked as they are typed and asked again on error. Values from flags
+  # are checked once, here, and fail at once.
   if [ "$have_repos" = 0 ]; then
     in_repos=$d_repos
     if [ -t 0 ]; then
-      ask "Repo URLs, space-separated https:// (required)" "$d_repos"
+      ask_valid "Repo URLs, space-separated https:// (required)" "$d_repos" check_repos_answer
       in_repos=$answer
     fi
   fi
+  # shellcheck disable=SC2086
+  in_repos=$(squash $in_repos)
+  check_repos_answer "$in_repos"
+  names=$(for url in $in_repos; do url_repo "$url"; done)
+
   if [ "$have_ports" = 0 ]; then
     in_ports=$d_ports
     if [ -t 0 ]; then
-      ask "Ports to forward as GUEST:HOST, space-separated (Enter for none)" "$d_ports"
+      ask_valid "Ports to forward as GUEST:HOST, space-separated (Enter for none)" "$d_ports" check_ports "$f" "$d_ports"
       in_ports=$answer
     fi
   fi
   if [ "$have_memory" = 0 ]; then
-    in_memory=$d_memory
+    # A carried-over entry for a repo that left the set would fail its own check.
+    in_memory=$(prune_memory "$d_memory" "$names")
     if [ -t 0 ]; then
-      ask "Claude memory to share as REPO=HOST_CHECKOUT, space-separated (Enter for none)" "$d_memory"
+      ask_valid "Claude memory to share as REPO=HOST_CHECKOUT, space-separated (Enter for none)" "$in_memory" check_memory_map "$names"
       in_memory=$answer
     fi
   fi
@@ -941,20 +976,11 @@ cmd_new() {
 
   # shellcheck disable=SC2086
   {
-    in_repos=$(squash $in_repos)
     in_ports=$(squash $in_ports)
     in_memory=$(squash $in_memory)
   }
 
-  [ -n "$in_repos" ] || die "at least one repo URL is required (--repo)"
-  for url in $in_repos; do
-    check_repo_url "$url"
-  done
-  check_clashes "$in_repos"
-  names=$(for url in $in_repos; do url_repo "$url"; done)
-  if [ "$have_memory" = 0 ] && [ "$in_memory" = "$d_memory" ]; then
-    in_memory=$(prune_memory "$in_memory" "$names")
-  fi
+  # Backstop: flag values get their first check here.
   check_ports "$in_ports" "$f" "$d_ports"
   check_memory_map "$in_memory" "$names"
   case $cpus in

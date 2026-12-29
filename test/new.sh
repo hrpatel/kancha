@@ -166,6 +166,88 @@ EOT
     sed 's/^/      /' "$work/out"
   fi
   valid talk "prompted set with no ports merges and validates"
+
+  # Retries: a bad answer prints the reason and asks the same question again.
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 20
+spawn $vm new again
+expect "Repo URLs" { send "http://github.com/a/b.git\r" } timeout { exit 1 }
+expect "https://host/path" { } timeout { exit 2 }
+expect "Repo URLs" { send "$repo\r" } timeout { exit 3 }
+expect "Ports to forward" { send "3000\r" } timeout { exit 4 }
+expect "GUEST:HOST" { } timeout { exit 5 }
+expect "Ports to forward" { send "3000:3401\r" } timeout { exit 6 }
+expect "Claude memory" { send "other=/tmp/x\r" } timeout { exit 7 }
+expect "not in the set" { } timeout { exit 8 }
+expect "Claude memory" { send "app=/tmp/app\r" } timeout { exit 9 }
+expect "wrote" { } timeout { exit 10 }
+expect eof
+EOT
+  rc=$?
+  if [ "$rc" = 0 ] && grep -q 'REPOS: "https://github.com/acme/app.git"' "$KANCHA_SETS/again.yaml" &&
+    grep -q 'hostPort: 3401' "$KANCHA_SETS/again.yaml" && grep -q 'MEMORY: "app=/tmp/app"' "$KANCHA_SETS/again.yaml"; then
+    pass "bad repo, port and memory answers are asked again"
+  else
+    flunk "bad repo, port and memory answers are asked again (expect exit $rc)"
+    sed 's/^/      /' "$work/out"
+  fi
+
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 20
+spawn $vm new again
+expect "Replace" { send "y\r" } timeout { exit 1 }
+expect "Repo URLs" { send "nope\r" } timeout { exit 2 }
+expect "https://host/path" { } timeout { exit 3 }
+expect "Repo URLs" { send "\r" } timeout { exit 4 }
+expect "Ports to forward" { send "\r" } timeout { exit 5 }
+expect "Claude memory" { send "\r" } timeout { exit 6 }
+expect "wrote" { } timeout { exit 7 }
+expect eof
+EOT
+  rc=$?
+  if [ "$rc" = 0 ] && grep -q 'REPOS: "https://github.com/acme/app.git"' "$KANCHA_SETS/again.yaml" &&
+    grep -q 'hostPort: 3401' "$KANCHA_SETS/again.yaml" && grep -q 'MEMORY: "app=/tmp/app"' "$KANCHA_SETS/again.yaml"; then
+    pass "Enter after a rejection takes the default"
+  else
+    flunk "Enter after a rejection takes the default (expect exit $rc)"
+    sed 's/^/      /' "$work/out"
+  fi
+
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 20
+spawn $vm new eof
+expect "Repo URLs" { send "nope\r" } timeout { exit 1 }
+expect "https://host/path" { } timeout { exit 2 }
+expect "Repo URLs" { send "\004" } timeout { exit 3 }
+expect "no input" { } timeout { exit 4 }
+expect eof
+EOT
+  rc=$?
+  if [ "$rc" = 0 ] && [ ! -e "$KANCHA_SETS/eof.yaml" ]; then
+    pass "end of input at a retry aborts without writing"
+  else
+    flunk "end of input at a retry aborts without writing (expect exit $rc)"
+    sed 's/^/      /' "$work/out"
+  fi
+
+  # A carried-over memory entry for a repo that left the set must not trap the Enter key.
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 20
+spawn $vm new again
+expect "Replace" { send "y\r" } timeout { exit 1 }
+expect "Repo URLs" { send "https://github.com/acme/other.git\r" } timeout { exit 2 }
+expect "Ports to forward" { send "\r" } timeout { exit 3 }
+expect "Claude memory" { send "\r" } timeout { exit 4 }
+expect "wrote" { } timeout { exit 5 }
+expect eof
+EOT
+  rc=$?
+  if [ "$rc" = 0 ] && ! grep -q '^  MEMORY:' "$KANCHA_SETS/again.yaml"; then
+    pass "a stale memory default is dropped before the prompt"
+  else
+    flunk "a stale memory default is dropped before the prompt (expect exit $rc)"
+    sed 's/^/      /' "$work/out"
+  fi
 else
   echo "skip  prompts (expect not installed)"
 fi

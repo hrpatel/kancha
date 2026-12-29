@@ -38,7 +38,8 @@ to share, builds the file from [examples/sets/example.yaml](examples/sets/exampl
 the answers before it writes anything: repo URLs, ports (including clashes with other sets and with
 what is listening on the host) and sizes. Each flag skips its prompt (`vm help` lists them), so it
 also runs without a terminal: `vm new api --repo https://github.com/<owner>/<repo>.git --port
-3000:3001`. It stops after writing the file; run `vm up <name>` when you are ready. You can also
+3000:3001`. An answer typed at a prompt is checked at once and asked again if it is wrong; a bad
+flag value fails the command. It stops after writing the file; run `vm up <name>` when you are ready. You can also
 copy the example by hand.
 
 If the set exists, `vm new` offers to replace it, asking first (or take `--replace`). It re-asks with
