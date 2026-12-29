@@ -1,0 +1,270 @@
+#!/bin/sh
+set -u
+
+[ $# -eq 0 ] || {
+  echo "usage: test/update.sh" >&2
+  exit 2
+}
+root=$(cd "$(dirname "$0")/.." && pwd)
+vm=$root/vm
+REAL_LIMACTL=$(command -v limactl) || {
+  echo "limactl not found" >&2
+  exit 1
+}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT INT TERM
+KANCHA_SETS=$work/sets
+FAKE_LIMA=$work/lima
+export KANCHA_SETS FAKE_LIMA REAL_LIMACTL
+mkdir -p "$work/bin" "$FAKE_LIMA"
+fail=0
+repo=https://github.com/acme/app.git
+
+# A stand-in for limactl that keeps each VM as a directory: its lima.yaml and a status file. Lima's
+# own yq and edit still do the work on that lima.yaml. Every other command only logs.
+cat >"$work/bin/limactl" <<'EOF'
+#!/bin/sh
+d=$FAKE_LIMA
+case $1 in
+  list)
+    name=$4
+    [ -d "$d/$name" ] || exit 0
+    case $3 in
+      '{{.Status}}') cat "$d/$name/status" ;;
+      '{{.Dir}}') echo "$d/$name" ;;
+      '{{.Config.User.Home}}') echo /home/test.guest ;;
+    esac
+    ;;
+  template) exec "$REAL_LIMACTL" "$@" ;;
+  stop)
+    echo Stopped >"$d/$2/status"
+    echo "stop $2" >>"$d/.calls"
+    ;;
+  start)
+    for name; do :; done
+    echo Running >"$d/$name/status"
+    echo "start $name" >>"$d/.calls"
+    ;;
+  edit)
+    shift
+    for name; do :; done
+    n=$#
+    i=0
+    for a; do
+      i=$((i + 1))
+      [ "$i" -lt "$n" ] || break
+      set -- "$@" "$a"
+    done
+    shift "$n"
+    echo "edit $*" >>"$d/.calls"
+    "$REAL_LIMACTL" edit "$@" "$d/$name/lima.yaml"
+    ;;
+  *) echo "$*" >>"$d/.other" ;;
+esac
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$work/bin/rsync"
+chmod +x "$work/bin/limactl" "$work/bin/rsync"
+PATH=$work/bin:$PATH
+export PATH
+
+pass() { echo "pass  $1"; }
+flunk() {
+  echo "FAIL  $1"
+  fail=1
+}
+
+# mkvm NAME STATUS [vm new options]: a set, and a fake VM created from it.
+mkvm() {
+  name=$1
+  status=$2
+  shift 2
+  "$vm" new "$name" --repo "$repo" "$@" </dev/null >/dev/null 2>&1 || {
+    flunk "could not write the set $name"
+    return 1
+  }
+  dir=$FAKE_LIMA/$name
+  mkdir -p "$dir"
+  { printf 'base: %s/base.yaml\n' "$root"; cat "$KANCHA_SETS/$name.yaml"; } >"$work/merged.yaml"
+  "$REAL_LIMACTL" template copy --embed-all "$work/merged.yaml" "$dir/lima.yaml" >/dev/null 2>&1
+  cp "$KANCHA_SETS/$name.yaml" "$dir/kancha-set.yaml"
+  echo "$status" >"$dir/status"
+  : >"$FAKE_LIMA/.calls"
+}
+
+# edit_set NAME [vm new options]: change the set file the way a person would.
+edit_set() {
+  name=$1
+  shift
+  "$vm" new "$name" --replace --repo "$repo" "$@" </dev/null >/dev/null 2>&1
+}
+
+calls() { cat "$FAKE_LIMA/.calls" 2>/dev/null; }
+
+vmval() {
+  "$REAL_LIMACTL" template yq "$FAKE_LIMA/$1/lima.yaml" "$2" 2>/dev/null
+}
+
+# upd NAME [options]: run vm update with no terminal; output in $work/out, status in $rc.
+upd() {
+  : >"$FAKE_LIMA/.calls"
+  "$vm" update "$@" </dev/null >"$work/out" 2>&1
+  rc=$?
+}
+
+says() {
+  if grep -qF -- "$1" "$work/out"; then pass "$2"; else
+    flunk "$2"
+    sed 's/^/      /' "$work/out"
+  fi
+}
+
+no_calls() {
+  if [ -z "$(calls)" ]; then pass "$1"; else
+    flunk "$1"
+    calls | sed 's/^/      /'
+  fi
+}
+
+check() {
+  if [ "$1" = "$2" ]; then pass "$3"; else flunk "$3 (got '$1', want '$2')"; fi
+}
+
+# In sync.
+mkvm sync Running --port 3000:3401
+upd sync
+check "$rc" 0 "in sync exits 0"
+says "already has the cpus, memory, disk and ports" "in sync says so"
+no_calls "in sync touches nothing"
+
+# No VM.
+"$vm" new novm --repo "$repo" </dev/null >/dev/null 2>&1
+upd novm
+check "$rc" 1 "no VM fails"
+says "has no VM" "no VM says so"
+
+# A running VM, no terminal, no --force.
+mkvm run Running --port 3000:3402
+edit_set run --port 3000:3403
+upd run
+check "$rc" 1 "running VM without a terminal or --force fails"
+says "portForwards: 3000:3402 -> 3000:3403" "the plan shows the old and new ports"
+says "pass --force" "it says how to proceed"
+no_calls "nothing is stopped without consent"
+
+# --force: stop, edit, start.
+upd run --force
+check "$rc" 0 "update --force succeeds"
+check "$(calls | sed 's/ .*//' | tr '\n' ' ')" "stop edit start " "stops, edits, then starts"
+check "$(vmval run '.portForwards[0].hostPort')" 3403 "the VM has the new port"
+upd run
+says "already has the cpus, memory, disk and ports" "drift is cleared after the update"
+if grep -q "changed in keys" "$work/out"; then flunk "no residual drift after the update"; else pass "no residual drift after the update"; fi
+
+# Resources, with a stopped VM: no prompt, no stop, no start.
+mkvm res Stopped
+edit_set res --cpus 3 --memory-size 6GiB --disk 60GiB
+upd res
+check "$rc" 0 "stopped VM updates without asking"
+check "$(vmval res '.cpus')" 3 "cpus applied"
+check "$(vmval res '.memory')" 6GiB "memory applied"
+check "$(vmval res '.disk')" 60GiB "disk grown"
+check "$(calls | sed 's/ .*//' | tr '\n' ' ')" "edit " "only edit runs on a stopped VM"
+says "vm up res" "it says to run vm up"
+
+# A smaller disk is skipped; the rest is applied.
+edit_set res --cpus 4 --disk 20GiB
+upd res
+check "$rc" 0 "shrink with another change exits 0"
+says "cannot shrink" "shrink is skipped with a warning"
+check "$(vmval res '.cpus')" 4 "the rest is applied"
+check "$(vmval res '.disk')" 60GiB "disk stays"
+upd res
+says "a disk cannot shrink, so only 'vm reset res' applies it" "the shrink stays reported as drift"
+
+# Validation happens before anything is stopped.
+mkvm neighbor Stopped --port 3000:3501
+mkvm clash Running --port 3000:3502
+sed 's/hostPort: 3502/hostPort: 3501/' "$KANCHA_SETS/clash.yaml" >"$work/c.yaml" && mv "$work/c.yaml" "$KANCHA_SETS/clash.yaml"
+upd clash --force
+check "$rc" 1 "a port used by another set fails"
+says "already forwarded by another set" "it says why"
+no_calls "nothing is stopped when validation fails"
+edit_set clash --port 3000:3502
+sed 's/^cpus: .*/cpus: -1/' "$KANCHA_SETS/clash.yaml" >"$work/c.yaml" && mv "$work/c.yaml" "$KANCHA_SETS/clash.yaml"
+upd clash --force
+says "cpus must be a whole number" "bad cpus fails"
+no_calls "nothing is stopped for bad cpus"
+printf 'cpus: [\n' >"$KANCHA_SETS/clash.yaml"
+upd clash --force
+check "$rc" 1 "an unreadable set fails"
+says "cannot read" "an unreadable set says so"
+no_calls "nothing is stopped for an unreadable set"
+edit_set clash --port 3000:3502 --disk 20GiB
+upd clash --force
+no_calls "a skipped shrink alone changes nothing"
+
+# Keys that update does not apply.
+mkvm rest Stopped
+printf 'timezone: Europe/Paris\n' >>"$KANCHA_SETS/rest.yaml"
+upd rest
+check "$rc" 0 "other keys changing exits 0"
+says "changed in keys 'vm update' does not apply" "other keys are reported"
+says "vm reset rest" "reset is named"
+says "timezone" "the diff names the key"
+if [ "$(calls | wc -l | tr -d ' ')" = 0 ]; then pass "other keys alone edit nothing"; else flunk "other keys alone edit nothing"; fi
+
+# base.yaml and provision/ are compared with the snapshot, which an edit does not touch.
+mkvm prov Stopped
+touch -t 202001010000 "$FAKE_LIMA/prov/kancha-set.yaml"
+upd prov
+says "base.yaml changed since prov was created; 'vm reset prov' applies it" "base.yaml drift is reported"
+says "user.sh changed since prov was created" "provision drift is reported"
+edit_set prov --cpus 3
+before=$(cksum <"$FAKE_LIMA/prov/kancha-set.yaml")
+upd prov
+check "$rc" 0 "update with base drift succeeds"
+check "$(cksum <"$FAKE_LIMA/prov/kancha-set.yaml")" "$before" "the snapshot is not touched by an update"
+upd prov
+says "base.yaml changed since prov was created" "an update does not hide base.yaml drift"
+
+# A VM from before snapshots keeps the mtime warning, and update still works.
+mkvm old Stopped
+rm "$FAKE_LIMA/old/kancha-set.yaml"
+sleep 1
+edit_set old --cpus 5
+upd old
+check "$rc" 0 "update works without a snapshot"
+check "$(vmval old '.cpus')" 5 "cpus applied without a snapshot"
+
+# Prompts.
+if command -v expect >/dev/null 2>&1; then
+  mkvm ask Running
+  edit_set ask --cpus 3
+  : >"$FAKE_LIMA/.calls"
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 30
+spawn $vm update ask
+expect "Stop ask to apply" { send "\r" } timeout { exit 1 }
+expect eof
+EOT
+  if grep -q "not updated" "$work/out" && [ -z "$(calls)" ]; then pass "the stop prompt defaults to no"; else
+    flunk "the stop prompt defaults to no"
+    sed 's/^/      /' "$work/out"
+  fi
+  : >"$FAKE_LIMA/.calls"
+  expect >"$work/out" 2>&1 <<EOT
+set timeout 60
+spawn $vm update ask
+expect "Stop ask to apply" { send "y\r" } timeout { exit 1 }
+expect "updated ask" { } timeout { exit 2 }
+expect eof
+EOT
+  rc=$?
+  check "$rc" 0 "answering y updates"
+  check "$(vmval ask '.cpus')" 3 "answering y applies the change"
+  check "$(calls | sed 's/ .*//' | tr '\n' ' ')" "stop edit start " "answering y stops, edits, starts"
+else
+  echo "skip  prompts (expect not installed)"
+fi
+
+exit "$fail"
