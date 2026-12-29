@@ -45,7 +45,8 @@ jobs:
           limactl template copy --embed-all "$RUNNER_TEMP/set.yaml" "$RUNNER_TEMP/merged.yaml"
           limactl template validate "$RUNNER_TEMP/merged.yaml"
 
-      - name: vm new
+      - name: vm new and vm update
         run: |
           sudo apt-get install -y --no-install-recommends expect netcat-openbsd
           test/new.sh
+          test/update.sh

@@ -30,6 +30,7 @@ usage: vm <command> [set]
   up <set>                 create or start the set's VM, log in, clone and set up its repos
   down <set>               stop the set's VM
   restart <set>            stop the set's VM, then start it
+  update <set> [--force]   apply the set's cpus, memory, disk and port changes to its VM
   delete <set> [--force]   delete the set's VM after you type its name
   reset <set> [--force]    delete the set's VM and run 'vm up' again
   token <set>              replace the VM's forge tokens
@@ -440,18 +441,111 @@ trust_repos() {
   done
 }
 
+# What `vm update` applies. Everything else needs `vm reset`.
+applied_keys='.cpus, .memory, .disk, (.portForwards | to_json(0)), ([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)] | join(" "))'
+other_keys='del(.cpus, .memory, .disk, .portForwards)'
+
+nth() {
+  printf '%s\n' "$1" | sed -n "$2p"
+}
+
+# size_mib 4GiB: the size in MiB, or nothing if it is not a size. Lima reads K, M, G and T as binary.
+size_mib() {
+  printf '%s\n' "$1" | awk '{
+    if (match($0, /^[0-9]+(\.[0-9]+)?/)) {
+      n = substr($0, 1, RLENGTH) + 0
+      u = toupper(substr($0, RLENGTH + 1, 1))
+      m = (u == "K") ? 1 / 1024 : (u == "M") ? 1 : (u == "G") ? 1024 : (u == "T") ? 1048576 : -1
+      if (m > 0) printf "%.0f\n", n * m
+    }
+  }'
+}
+
+same_size() {
+  [ "$1" = "$2" ] && return 0
+  a=$(size_mib "$1")
+  [ -n "$a" ] && [ "$a" = "$(size_mib "$2")" ]
+}
+
+snapshot() {
+  echo "$(lima_dir "$1")/kancha-set.yaml"
+}
+
+# changed_keys NAME SET: one "key|old|new" line for each applied key where the set differs from the VM.
+changed_keys() {
+  vmv=$(limactl template yq "$(lima_dir "$1")/lima.yaml" "$applied_keys" 2>/dev/null) || return 0
+  setv=$(set_value "$2" "$applied_keys") || return 0
+  o=$(nth "$vmv" 1)
+  n=$(nth "$setv" 1)
+  [ "$n" = null ] || [ "$o" = "$n" ] || echo "cpus|$o|$n"
+  for pair in "memory 2" "disk 3"; do
+    o=$(nth "$vmv" "${pair#* }")
+    n=$(nth "$setv" "${pair#* }")
+    [ "$n" = null ] || same_size "$o" "$n" || echo "${pair% *}|$o|$n"
+  done
+  if [ "$(nth "$vmv" 4)" != "$(nth "$setv" 4)" ]; then
+    echo "portForwards|$(nth "$vmv" 5)|$(nth "$setv" 5)"
+  fi
+  return 0
+}
+
+# set_residual SET NAME: a diff of the set against the snapshot, without the applied keys.
+set_residual() {
+  snap=$(snapshot "$2")
+  [ -f "$snap" ] || return 0
+  a=$(mktemp)
+  b=$(mktemp)
+  if set_value "$snap" "$other_keys" >"$a" && set_value "$1" "$other_keys" >"$b"; then
+    diff -u --label "$2 when created" --label "$1" "$a" "$b" || true
+  fi
+  rm -f "$a" "$b"
+}
+
+# drifted NAME SET: the sources that changed since the VM was created, one per line.
 drifted() {
-  dir=$(lima_dir "$1")
-  for src in "$2" "$base" "$root"/provision/*; do
-    if [ "$src" -nt "$dir/lima.yaml" ]; then
+  snap=$(snapshot "$1")
+  if [ -f "$snap" ]; then
+    ref=$snap
+    [ -z "$(changed_keys "$1" "$2")" ] && [ -z "$(set_residual "$2" "$1")" ] || echo "$2"
+  else
+    ref=$(lima_dir "$1")/lima.yaml
+    [ -z "$(changed_keys "$1" "$2")" ] && [ ! "$2" -nt "$ref" ] || echo "$2"
+  fi
+  for src in "$base" "$root"/provision/*; do
+    if [ "$src" -nt "$ref" ]; then
       echo "$src"
     fi
   done
 }
 
 warn_drift() {
-  for src in $(drifted "$1" "$2"); do
-    warn "$src changed since $1 was created; run 'vm delete $1' then 'vm up $1' to apply"
+  name=$1
+  f=$2
+  changed_keys "$name" "$f" | while IFS='|' read -r key old new; do
+    if [ "$key" = disk ] && [ "$(size_mib "$new")" -lt "$(size_mib "$old")" ] 2>/dev/null; then
+      warn "disk: $old -> $new in $f; a disk cannot shrink, so only 'vm reset $name' applies it"
+    else
+      warn "$key: $old -> $new in $f; run 'vm update $name' to apply"
+    fi
+  done
+  snap=$(snapshot "$name")
+  if [ -f "$snap" ]; then
+    rest=$(set_residual "$f" "$name")
+    if [ -n "$rest" ]; then
+      warn "$f changed in keys 'vm update' does not apply; 'vm reset $name' applies them:"
+      printf '%s\n' "$rest" | sed 's/^/    /' >&2
+    fi
+    ref=$snap
+  else
+    ref=$(lima_dir "$name")/lima.yaml
+    if [ "$f" -nt "$ref" ]; then
+      warn "$f changed since $name was created; 'vm update $name' applies cpus, memory, disk and ports, 'vm reset $name' applies the rest"
+    fi
+  fi
+  for src in "$base" "$root"/provision/*; do
+    if [ "$src" -nt "$ref" ]; then
+      warn "$src changed since $name was created; 'vm reset $name' applies it"
+    fi
   done
 }
 
@@ -468,6 +562,7 @@ cmd_up() {
     { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
     limactl create --tty=false --name="$name" "$tmp/$name.yaml"
     rm -rf "$tmp"
+    cp "$f" "$(snapshot "$name")"
     limactl start --tty=false --progress "$name"
     dir=$(limactl list --format '{{.Dir}}' "$name")
     ssh -F "$dir/ssh.config" -O exit "lima-$name" >/dev/null 2>&1 || true
@@ -584,6 +679,96 @@ cmd_reset() {
   confirm_destroy "$name" "$force" reset
   limactl delete --force "$name"
   cmd_up "$name"
+}
+
+cmd_update() {
+  parse_force "$@"
+  name=$target
+  f=$(set_file "$name")
+  st=$(state "$name")
+  [ -n "$st" ] || die "$name has no VM; run 'vm up $name'"
+  set_value "$f" '.cpus' >/dev/null || die "cannot read $f; check that it is valid YAML"
+  limactl template yq "$(lima_dir "$name")/lima.yaml" '.cpus' >/dev/null 2>&1 || die "cannot read the VM's lima.yaml"
+  changes=$(changed_keys "$name" "$f")
+  if [ -z "$changes" ]; then
+    echo "vm: $name already has the cpus, memory, disk and ports in its set"
+    warn_drift "$name" "$f"
+    return 0
+  fi
+
+  # Check everything before stopping anything.
+  plan=
+  exprs=
+  while IFS='|' read -r key old new; do
+    [ -n "$key" ] || continue
+    case $key in
+      cpus)
+        check_cpus "$new"
+        exprs="$exprs.cpus = $new
+"
+        ;;
+      memory)
+        check_size memory "$new"
+        exprs="$exprs.memory = \"$new\"
+"
+        ;;
+      disk)
+        check_size disk "$new"
+        if [ "$(size_mib "$new")" -lt "$(size_mib "$old")" ]; then
+          warn "disk: $old -> $new skipped; a disk cannot shrink, so only 'vm reset $name' applies it"
+          continue
+        fi
+        exprs="$exprs.disk = \"$new\"
+"
+        ;;
+      portForwards)
+        check_ports "$new" "$f" "$old"
+        exprs="$exprs.portForwards = $(set_value "$f" '.portForwards | to_json(0)')
+"
+        ;;
+    esac
+    plan="$plan  - $key: ${old:-none} -> ${new:-none}
+"
+  done <<CHANGES
+$changes
+CHANGES
+  if [ -z "$plan" ]; then
+    warn_drift "$name" "$f"
+    return 0
+  fi
+  echo "vm: $name will change:"
+  printf '%s' "$plan"
+
+  case $st in
+    Running)
+      if [ "$force" != yes ]; then
+        [ -t 0 ] || die "$name is running; pass --force to stop it and apply the change"
+        printf 'Stop %s to apply? [y/N]: ' "$name" >&2
+        read -r answer || answer=
+        case $answer in
+          y | Y | yes) ;;
+          *) die "not updated" ;;
+        esac
+      fi
+      limactl stop "$name"
+      ;;
+    Stopped) ;;
+    *) die "$name is $st; try again when it is Running or Stopped" ;;
+  esac
+  set --
+  while IFS= read -r expr; do
+    [ -z "$expr" ] || set -- "$@" --set "$expr"
+  done <<EXPRS
+$exprs
+EXPRS
+  limactl edit --tty=false "$@" "$name"
+  echo "vm: updated $name"
+  if [ "$st" = Running ]; then
+    cmd_up "$name"
+  else
+    warn_drift "$name" "$f"
+    echo "vm: $name is stopped; run 'vm up $name' to start it"
+  fi
 }
 
 cmd_token() {
@@ -730,6 +915,13 @@ check_port() {
     "" | *[!0-9]*) die "port must be a number: $1" ;;
   esac
   [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || die "port out of range (1-65535): $1"
+}
+
+check_cpus() {
+  case $1 in
+    "" | *[!0-9]*) die "cpus must be a whole number: $1" ;;
+  esac
+  [ "$1" -ge 1 ] || die "cpus must be at least 1: $1"
 }
 
 check_size() {
@@ -957,10 +1149,7 @@ cmd_new() {
   fi
   check_ports "$in_ports" "$f" "$d_ports"
   check_memory_map "$in_memory" "$names"
-  case $cpus in
-    "" | *[!0-9]*) die "cpus must be a whole number: $cpus" ;;
-  esac
-  [ "$cpus" -ge 1 ] || die "cpus must be at least 1: $cpus"
+  check_cpus "$cpus"
   check_size memory-size "$msize"
   check_size disk "$disk"
 
@@ -1039,7 +1228,7 @@ cmd=$1
 shift
 case $cmd in
   ls) cmd_ls ;;
-  up | down | restart | delete | reset | token | ssh | status | memory | zed | new)
+  up | down | restart | update | delete | reset | token | ssh | status | memory | zed | new)
     [ $# -ge 1 ] || usage
     "cmd_$cmd" "$@"
     ;;
