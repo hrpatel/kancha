@@ -175,6 +175,16 @@ edit_set same --port 3000:3612 --port 3000:3611
 upd same
 says "portForwards" "reordering rules for one guest port is a change"
 
+# A change of hostIP alone shows in the plan and is applied.
+mkvm hip Running --port 3000:3701
+sed 's/hostIP: 127.0.0.1/hostIP: 0.0.0.0/' "$KANCHA_SETS/hip.yaml" >"$work/h.yaml" && mv "$work/h.yaml" "$KANCHA_SETS/hip.yaml"
+upd hip --force
+check "$rc" 0 "a hostIP change updates"
+says "portForwards: 3000:3701 -> 3000:3701@0.0.0.0" "the plan shows the new hostIP"
+check "$(vmval hip '.portForwards[0].hostIP')" 0.0.0.0 "the VM has the new hostIP"
+upd hip
+says "already has the cpus, memory, disk and ports" "hostIP drift is cleared after the update"
+
 # Resources, with a stopped VM: no prompt, no stop, no start.
 mkvm res Stopped
 edit_set res --cpus 3 --memory-size 6GiB --disk 60GiB

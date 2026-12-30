@@ -447,7 +447,7 @@ trust_repos() {
 # port used once. Then the rules are sorted first, and a reorder is not a change.
 # shellcheck disable=SC2016
 port_json='.portForwards as $all | ($all | .[:-1]) as $rules | ($all | .[-1]) as $last | (if ($last.ignore == true) and (($rules | map(select(.ignore == true)) | length) == 0) and (($rules | map(.guestPortRange | .[1] - .[0]) | map(select(. != 0)) | length) == 0) and (($rules | map(.guestPort) | unique | length) == ($rules | length)) then (($rules | sort_by(.guestPort)) + [$last]) else $all end) | to_json(0)'
-port_summary='([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)] | join(" "))'
+port_summary='([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring) + (if (.hostIP // "127.0.0.1") == "127.0.0.1" then "" else "@" + .hostIP end)] | join(" "))'
 applied_keys=".cpus, .memory, .disk, ($port_json), $port_summary"
 other_keys='del(.cpus, .memory, .disk, .portForwards)'
 
@@ -728,7 +728,7 @@ cmd_update() {
 "
         ;;
       portForwards)
-        check_ports "$new" "$f" "$old"
+        check_ports "$(bare_ports "$new")" "$f" "$(bare_ports "$old")"
         exprs="$exprs.portForwards = $(set_value "$f" '.portForwards | to_json(0)')
 "
         ;;
@@ -941,6 +941,11 @@ other_host_ports() {
     [ "$other" != "$1" ] || continue
     set_value "$other" '.portForwards[] | select(.hostPort) | .hostPort' || true
   done
+}
+
+# bare_ports LIST: a plan's GUEST:HOST@IP list as GUEST:HOST, so the checks see only pairs.
+bare_ports() {
+  printf '%s\n' "$1" | sed 's/@[^ ]*//g'
 }
 
 check_ports() {
