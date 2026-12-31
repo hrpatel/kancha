@@ -48,5 +48,4 @@ jobs:
       - name: vm new and vm update
         run: |
           sudo apt-get install -y --no-install-recommends expect netcat-openbsd
-          test/new.sh
-          test/update.sh
+          mise run check
