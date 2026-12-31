@@ -9,9 +9,13 @@ run = "true"
 description = "shellcheck; runs anywhere, including inside a VM"
 run = "shellcheck vm test/*.sh provision/*.sh"
 
+[tasks.fmt-check]
+description = "Fail if any shell file is not formatted; runs anywhere"
+run = "shfmt -d vm test/*.sh provision/*.sh"
+
 [tasks.check]
-description = "What CI runs: shellcheck, then test/new.sh and test/update.sh (needs limactl, expect and nc)"
-depends = ["test"]
+description = "What CI runs: shellcheck, shfmt -d, then test/new.sh and test/update.sh (needs limactl, expect and nc)"
+depends = ["test", "fmt-check"]
 run = ["test/new.sh", "test/update.sh"]
 
 [tasks.fmt]

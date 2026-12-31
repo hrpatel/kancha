@@ -5,9 +5,9 @@ one file. Use the terms in [GLOSSARY.md](GLOSSARY.md) in code, messages and docs
 
 ## Check your work
 
-Run `mise run check` before every commit. It is what CI runs: shellcheck, then `test/new.sh` and
-`test/update.sh`, which need `limactl`, `expect` and `nc` and touch no real VM. `mise run test`
-is shellcheck alone and also works inside a VM.
+Run `mise run check` before every commit. It is what CI runs: shellcheck, `shfmt -d`, then
+`test/new.sh` and `test/update.sh`, which need `limactl`, `expect` and `nc` and touch no real VM.
+`mise run test` is shellcheck alone and also works inside a VM.
 Run `mise run fmt` after editing shell files; it applies shfmt with `.editorconfig`.
 
 ## Gotchas
