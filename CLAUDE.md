@@ -20,6 +20,18 @@ Run `mise run fmt` after editing shell files; it applies shfmt with `.editorconf
   `test/forge.sh` writes to a real remote; run it only when asked.
 - Keep set files, tokens and `.env` files out of commits. Sets live in `~/.config/kancha/sets`.
 
+## Errors
+
+- `die` for a fatal error, `warn` for a recoverable one. Both print `vm: <message>` to stderr, and
+  `die` then exits 1.
+- Exit 2 is for usage errors. Every other exit goes through `die`, unless the command has already
+  printed its reason, as `render_set` does.
+- Run a validator in a subshell, `( check_x ... )`, so its `die` ends the check and not the
+  command. `ask_valid` relies on this to ask again.
+- Comment each place a failure becomes a default. These idioms need no comment:
+  `read -r answer || answer=` (end of input is an empty answer), and `grep -c ... || true` or
+  `diff ... || true` (exit 1 means no match or a difference).
+
 ## Read when
 
 - [docs/SETS.md](docs/SETS.md): changing `vm new`, `vm up`, `vm update` or port forwarding.
