@@ -912,7 +912,7 @@ status_vm() {
   ports=$(limactl template yq "$(lima_dir "$name")/lima.yaml" '.portForwards[] | select(.ignore != true) |
     [(.guestPortRange | join("-")), .hostIP, (.hostPortRange | join("-")), .proto] | join(" ")' 2>/dev/null |
     awk '{ split($1, g, "-"); split($3, h, "-")
-      printf "%sguest %s -> %s:%s%s", sep, (g[1] == g[2]) ? g[1] : $1, $2, (h[1] == h[2]) ? h[1] : $3,
+      printf "%shost %s:%s -> guest %s%s", sep, $2, (h[1] == h[2]) ? h[1] : $3, (g[1] == g[2]) ? g[1] : $1,
         ($4 == "any" || $4 == "tcp") ? "" : " " $4
       sep = ", " }')
   echo "  - ports: ${ports:-none}"
