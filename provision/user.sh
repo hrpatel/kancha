@@ -8,8 +8,8 @@ mkdir -p "$HOME/.config/kancha"
 repos="{{.Param.REPOS}}"
 for repo in $repos; do
   echo "$repo"
-done > "$HOME/.config/kancha/repos"
+done >"$HOME/.config/kancha/repos"
 memory="{{.Param.MEMORY}}"
 for entry in $memory; do
   echo "$entry"
-done > "$HOME/.config/kancha/memory-map"
+done >"$HOME/.config/kancha/memory-map"

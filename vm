@@ -70,6 +70,7 @@ set_file() {
 }
 
 state() {
+  # A missing VM has no status. Empty output means no VM, not an error.
   limactl list --format '{{.Status}}' "$1" 2>/dev/null || true
 }
 
@@ -105,6 +106,7 @@ check_repo_url() {
 }
 
 repos() {
+  # A VM with no repo list yet has no repos.
   for url in $(in_vm "$1" 'cat ~/.config/kancha/repos 2>/dev/null || true'); do
     check_repo_url "$url"
     echo "$url"
@@ -272,6 +274,7 @@ sync_claude() {
       in_vm "$name" "rm -rf ~/.claude/$item"
     fi
   done
+  # A missing settings.json starts from an empty object.
   in_vm "$name" "cd ~/.claude &&
     for f in settings.json plugins/*.json; do
       if [ -f \"\$f\" ]; then sed -i 's|$HOME/|$home/|g' \"\$f\"; fi
@@ -287,6 +290,7 @@ memory_dirs() {
   name=$1
   home=$(vm_home "$name")
   safe_path "$home"
+  # An unreadable lima.yaml yields no MEMORY entries. 'vm up' dies on it earlier, in sync_params.
   map=$(limactl template yq "$(lima_dir "$name")/lima.yaml" '.param.MEMORY // ""' 2>/dev/null) || map=
   for entry in $map; do
     case $entry in
@@ -333,7 +337,8 @@ sync_params() {
 
 # warn_firewall NAME: when a port is open to other machines, the macOS application firewall can
 # still block incoming connections to the limactl binary that listens for it. Those connections
-# open and then reset. The rule is per path, so a new Lima version needs it again.
+# open and then reset. The rule is per path, so a new Lima version needs it again. This is advice,
+# not a gate: a check that cannot run returns quietly.
 warn_firewall() {
   name=$1
   fw=${KANCHA_FIREWALL_TOOL:-/usr/libexec/ApplicationFirewall/socketfilterfw}
@@ -387,6 +392,7 @@ review_memory() {
     echo "  no memory in the VM"
     return
   fi
+  # No baseline yet: an empty file.
   in_vm "$name" "cat ~/.config/kancha/memory/$repo.sha256 2>/dev/null || true" >"$work/base"
   : >"$work/copy"
   (cd "$work/vm" && find . -type f | sort) >"$work/files"
@@ -477,6 +483,7 @@ trust_repos() {
   name=$1
   for url in $(repos "$name"); do
     dir=$(url_repo "$url")
+    # A missing ~/.claude.json starts from an empty object.
     in_vm "$name" "umask 077; { cat ~/.claude.json 2>/dev/null || echo '{}'; } |
       jq --arg p \"\$HOME/$dir\" '.projects[\$p].hasTrustDialogAccepted = true' >~/.claude.json.kancha &&
       cat ~/.claude.json.kancha >~/.claude.json && rm ~/.claude.json.kancha" || die "could not mark ~/$dir as trusted in $name"
@@ -529,6 +536,7 @@ snapshot() {
 
 # changed_keys NAME SET: one "key|old|new" line for each applied key where the set differs from the VM.
 changed_keys() {
+  # A lima.yaml or set that cannot be read reports no change. cmd_update checks both first.
   vmv=$(limactl template yq "$(lima_dir "$1")/lima.yaml" "$applied_keys" 2>/dev/null) || return 0
   setv=$(set_value "$2" "$applied_keys") || return 0
   o=$(nth "$vmv" 1)
@@ -557,6 +565,7 @@ set_residual() {
   a=$(mktemp)
   b=$(mktemp)
   if set_value "$snap" "$other_keys" >"$a" && set_value "$1" "$other_keys" >"$b"; then
+    # diff exits 1 when the files differ.
     diff -u --label "$2 when created" --label "$1" "$a" "$b" || true
   fi
   rm -f "$a" "$b"
@@ -620,12 +629,16 @@ cmd_up() {
   st=$(state "$name")
   if [ -z "$st" ]; then
     tmp=$(mktemp -d)
-    { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
+    {
+      printf 'base: %s\n' "$base"
+      cat "$f"
+    } >"$tmp/$name.yaml"
     limactl create --tty=false --name="$name" "$tmp/$name.yaml"
     rm -rf "$tmp"
     cp "$f" "$(snapshot "$name")"
     limactl start --tty=false --progress "$name"
     dir=$(limactl list --format '{{.Dir}}' "$name")
+    # Closing a stale control connection is best effort.
     ssh -F "$dir/ssh.config" -O exit "lima-$name" >/dev/null 2>&1 || true
   else
     warn_drift "$name" "$f"
@@ -881,6 +894,7 @@ cmd_status() {
   for host in $(hosts "$(repos "$name")"); do
     echo
     if in_vm "$name" "$(forge "$host") auth status --hostname $host" 2>&1; then
+      # An unknown expiry prints as unknown.
       exp=$(expiry "$name" "$host" || true)
       echo "  - Token expires: ${exp:-never or unknown}"
     fi
@@ -984,7 +998,10 @@ cmd_ssh() {
 # A set file is only readable by limactl once merged over base.yaml.
 set_value() {
   tmp=$(mktemp)
-  { printf 'base: %s\n' "$base"; cat "$1"; } >"$tmp"
+  {
+    printf 'base: %s\n' "$base"
+    cat "$1"
+  } >"$tmp"
   limactl template yq "$tmp" "$2" 2>/dev/null
   rc=$?
   rm -f "$tmp"
@@ -1014,6 +1031,7 @@ other_host_ports() {
   for other in "$sets"/*.yaml; do
     [ -e "$other" ] || continue
     [ "$other" != "$1" ] || continue
+    # A set that cannot be read forwards nothing we can check.
     set_value "$other" '.portForwards[] | select(.hostPort) | .hostPort' || true
   done
 }
@@ -1298,6 +1316,7 @@ cmd_new() {
   tmp=$(mktemp "$sets/.new.XXXXXX")
   if ! render_set "$cpus" "$msize" "$disk" "$in_repos" "$in_ports" "$in_memory" >"$tmp"; then
     rm -f "$tmp"
+    # render_set has already said why.
     exit 1
   fi
   if [ -e "$f" ]; then
@@ -1328,8 +1347,9 @@ cmd_zed() {
   command -v zed >/dev/null 2>&1 || die "zed not found; in Zed, run 'cli: install' from the command palette"
   settings=$HOME/.config/zed/settings.json
   if ! zed_connected "$name"; then
-    cat >&2 <<EOF
-vm: Zed has no connection for lima-$name. Add this to $settings, then run 'vm zed $name' again:
+    msg=$(
+      cat <<EOF
+Zed has no connection for lima-$name. Add this to $settings, then run 'vm zed $name' again:
 
   "ssh_connections": [
     { "host": "lima-$name", "args": ["-F", "$(lima_dir "$name")/ssh.config"], "nickname": "$name" }
@@ -1337,7 +1357,8 @@ vm: Zed has no connection for lima-$name. Add this to $settings, then run 'vm ze
 
 If ssh_connections already exists, add only the entry inside its brackets.
 EOF
-    exit 1
+    )
+    die "$msg"
   fi
   home=$(vm_home "$name")
   dirs=$(for url in $(repos "$name"); do url_repo "$url"; done)

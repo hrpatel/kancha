@@ -95,7 +95,10 @@ mkvm() {
   }
   dir=$FAKE_LIMA/$name
   mkdir -p "$dir"
-  { printf 'base: %s/base.yaml\n' "$root"; cat "$KANCHA_SETS/$name.yaml"; } >"$work/merged.yaml"
+  {
+    printf 'base: %s/base.yaml\n' "$root"
+    cat "$KANCHA_SETS/$name.yaml"
+  } >"$work/merged.yaml"
   "$REAL_LIMACTL" template copy --embed-all "$work/merged.yaml" "$dir/lima.yaml" >/dev/null 2>&1
   cp "$KANCHA_SETS/$name.yaml" "$dir/kancha-set.yaml"
   echo "$status" >"$dir/status"
