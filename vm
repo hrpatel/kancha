@@ -620,7 +620,10 @@ cmd_up() {
   st=$(state "$name")
   if [ -z "$st" ]; then
     tmp=$(mktemp -d)
-    { printf 'base: %s\n' "$base"; cat "$f"; } >"$tmp/$name.yaml"
+    {
+      printf 'base: %s\n' "$base"
+      cat "$f"
+    } >"$tmp/$name.yaml"
     limactl create --tty=false --name="$name" "$tmp/$name.yaml"
     rm -rf "$tmp"
     cp "$f" "$(snapshot "$name")"
@@ -984,7 +987,10 @@ cmd_ssh() {
 # A set file is only readable by limactl once merged over base.yaml.
 set_value() {
   tmp=$(mktemp)
-  { printf 'base: %s\n' "$base"; cat "$1"; } >"$tmp"
+  {
+    printf 'base: %s\n' "$base"
+    cat "$1"
+  } >"$tmp"
   limactl template yq "$tmp" "$2" 2>/dev/null
   rc=$?
   rm -f "$tmp"

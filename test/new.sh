@@ -50,7 +50,10 @@ has() {
 }
 
 valid() {
-  { printf 'base: %s/base.yaml\n' "$root"; cat "$KANCHA_SETS/$1.yaml"; } >"$work/set.yaml"
+  {
+    printf 'base: %s/base.yaml\n' "$root"
+    cat "$KANCHA_SETS/$1.yaml"
+  } >"$work/set.yaml"
   if limactl template copy --embed-all "$work/set.yaml" "$work/merged.yaml" >"$work/out" 2>&1 &&
     limactl template validate "$work/merged.yaml" >>"$work/out" 2>&1; then
     pass "$2"
