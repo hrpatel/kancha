@@ -30,7 +30,7 @@ usage: vm <command> [set]
   up <set>                 create or start the set's VM, log in, clone and set up its repos
   down <set>               stop the set's VM
   restart <set>            stop the set's VM, then start it
-  update <set> [--force]   apply the set's cpus, memory, disk and port changes to its VM
+  update <set> [--force]   apply the set's cpus, memory, disk, port, repo and memory-map changes to its VM
   delete <set> [--force]   delete the set's VM after you type its name
   reset <set> [--force]    delete the set's VM and run 'vm up' again
   token <set>              replace the VM's forge tokens
@@ -45,7 +45,8 @@ Sets are read from \$KANCHA_SETS (default ~/.config/kancha/sets).
 
 new options (each one skips its prompt):
   --repo URL               https:// repo to clone; repeatable
-  --port GUEST:HOST        forward a guest port to 127.0.0.1:HOST; repeatable
+  --port [IP:]HOST:GUEST   forward guest port GUEST to HOST on IP (default 127.0.0.1); repeatable.
+                           Use 0.0.0.0:HOST:GUEST to reach the port from other machines
   --memory REPO=PATH       share Claude memory with the host checkout PATH; repeatable
   --cpus N                 default 2
   --memory-size SIZE       default 4GiB
@@ -308,6 +309,47 @@ memory_dirs() {
   done
 }
 
+# sync_params NAME: write the set's REPOS and MEMORY into the VM. Provisioning runs once, so a
+# restart does not see a change that 'vm update' made.
+sync_params() {
+  name=$1
+  lima=$(lima_dir "$name")/lima.yaml
+  r=$(limactl template yq "$lima" '.param.REPOS // ""' 2>/dev/null) || die "cannot read the repos in $lima"
+  m=$(limactl template yq "$lima" '.param.MEMORY // ""' 2>/dev/null) || die "cannot read the memory map in $lima"
+  cmd='mkdir -p ~/.config/kancha'
+  for pair in "repos|$r" "memory-map|$m"; do
+    file=${pair%%|*}
+    body='{ :;'
+    for entry in ${pair#*|}; do
+      case $entry in
+        "" | *[!A-Za-z0-9._/:@~=-]*) die "unexpected characters in the $file: $entry" ;;
+      esac
+      body="$body echo '$entry';"
+    done
+    cmd="$cmd && $body } >~/.config/kancha/$file"
+  done
+  in_vm "$name" "$cmd" || die "could not write the repos and memory map into $name"
+}
+
+# warn_firewall NAME: when a port is open to other machines, the macOS application firewall can
+# still block incoming connections to the limactl binary that listens for it. Those connections
+# open and then reset. The rule is per path, so a new Lima version needs it again.
+warn_firewall() {
+  name=$1
+  fw=${KANCHA_FIREWALL_TOOL:-/usr/libexec/ApplicationFirewall/socketfilterfw}
+  [ -x "$fw" ] || return 0
+  open=$(limactl template yq "$(lima_dir "$name")/lima.yaml" '.portForwards[] | select(.hostPort and ((.hostIP // "127.0.0.1") != "127.0.0.1")) | .hostPort' 2>/dev/null) || return 0
+  [ -n "$open" ] || return 0
+  bin=$(command -v limactl) || return 0
+  bin=$(realpath "$bin" 2>/dev/null) || return 0
+  "$fw" --getglobalstate 2>/dev/null | grep -q 'enabled' || return 0
+  if "$fw" --getappblocked "$bin" 2>/dev/null | grep -q 'is blocked'; then
+    warn "the macOS firewall blocks incoming connections to $bin, so other machines cannot reach host ports $(echo "$open" | tr '\n' ' ')"
+    warn "allow it with: sudo $fw --unblockapp $bin"
+  fi
+  return 0
+}
+
 seed_memory() {
   name=$1
   dirs=$(memory_dirs "$name")
@@ -447,9 +489,17 @@ trust_repos() {
 # port used once. Then the rules are sorted first, and a reorder is not a change.
 # shellcheck disable=SC2016
 port_json='.portForwards as $all | ($all | .[:-1]) as $rules | ($all | .[-1]) as $last | (if ($last.ignore == true) and (($rules | map(select(.ignore == true)) | length) == 0) and (($rules | map(.guestPortRange | .[1] - .[0]) | map(select(. != 0)) | length) == 0) and (($rules | map(.guestPort) | unique | length) == ($rules | length)) then (($rules | sort_by(.guestPort)) + [$last]) else $all end) | to_json(0)'
-port_summary='([.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring) + (if (.hostIP // "127.0.0.1") == "127.0.0.1" then "" else "@" + .hostIP end)] | join(" "))'
-applied_keys=".cpus, .memory, .disk, ($port_json), $port_summary"
-other_keys='del(.cpus, .memory, .disk, .portForwards)'
+port_pair='(if (.hostIP // "127.0.0.1") == "127.0.0.1" then "" else .hostIP + ":" end) + (.hostPort | tostring) + ":" + (.guestPort | tostring)'
+port_summary="([.portForwards[] | select(.guestPort and .hostPort) | $port_pair] | join(\" \"))"
+applied_keys=".cpus, .memory, .disk, ($port_json), $port_summary, (.param.REPOS // \"\"), (.param.MEMORY // \"\")"
+# The provision scripts embed the params, so a param change alters them. Changes to provision/ are
+# found by file time instead.
+other_keys='del(.cpus, .memory, .disk, .portForwards, .param.REPOS, .param.MEMORY, .provision)'
+
+# words STR: STR with runs of whitespace collapsed.
+words() {
+  printf '%s\n' "$1" | awk '{ $1 = $1; print }'
+}
 
 nth() {
   printf '%s\n' "$1" | sed -n "$2p"
@@ -492,6 +542,11 @@ changed_keys() {
   if [ "$(nth "$vmv" 4)" != "$(nth "$setv" 4)" ]; then
     echo "portForwards|$(nth "$vmv" 5)|$(nth "$setv" 5)"
   fi
+  for pair in "param.REPOS 6" "param.MEMORY 7"; do
+    o=$(nth "$vmv" "${pair#* }")
+    n=$(nth "$setv" "${pair#* }")
+    [ "$(words "$o")" = "$(words "$n")" ] || echo "${pair% *}|$o|$n"
+  done
   return 0
 }
 
@@ -545,7 +600,7 @@ warn_drift() {
   else
     ref=$(lima_dir "$name")/lima.yaml
     if [ "$f" -nt "$ref" ]; then
-      warn "$f is newer than $name's config, which has no snapshot to compare; keys other than cpus, memory, disk and ports may differ, and only 'vm reset $name' applies them"
+      warn "$f is newer than $name's config, which has no snapshot to compare; keys other than cpus, memory, disk, ports and params may differ, and only 'vm reset $name' applies them"
     fi
   fi
   for src in "$base" "$root"/provision/*; do
@@ -578,6 +633,8 @@ cmd_up() {
       limactl start --tty=false --progress "$name"
     fi
   fi
+  sync_params "$name"
+  warn_firewall "$name"
   sync_claude "$name"
   seed_memory "$name"
   login_hosts "$name" no
@@ -697,7 +754,7 @@ cmd_update() {
   limactl template yq "$(lima_dir "$name")/lima.yaml" '.cpus' >/dev/null 2>&1 || die "cannot read the VM's lima.yaml"
   changes=$(changed_keys "$name" "$f")
   if [ -z "$changes" ]; then
-    echo "vm: $name already has the cpus, memory, disk and ports in its set"
+    echo "vm: $name already has the cpus, memory, disk, ports and params in its set"
     warn_drift "$name" "$f"
     return 0
   fi
@@ -728,8 +785,26 @@ cmd_update() {
 "
         ;;
       portForwards)
-        check_ports "$(bare_ports "$new")" "$f" "$(bare_ports "$old")"
+        check_ports "$new" "$f" "$old"
         exprs="$exprs.portForwards = $(set_value "$f" '.portForwards | to_json(0)')
+"
+        ;;
+      param.REPOS)
+        new=$(words "$new")
+        check_repos_answer "$new"
+        for url in $old; do
+          case " $new " in
+            *" $url "*) ;;
+            *) warn "$(url_repo "$url") leaves the set; its checkout stays in $name at ~/$(url_repo "$url"), which vm no longer tracks" ;;
+          esac
+        done
+        exprs="$exprs.param.REPOS = \"$new\"
+"
+        ;;
+      param.MEMORY)
+        new=$(words "$new")
+        check_memory_map "$new" "$(for url in $(set_value "$f" '.param.REPOS // ""'); do url_repo "$url"; done)"
+        exprs="$exprs.param.MEMORY = \"$new\"
 "
         ;;
     esac
@@ -837,7 +912,7 @@ status_vm() {
   ports=$(limactl template yq "$(lima_dir "$name")/lima.yaml" '.portForwards[] | select(.ignore != true) |
     [(.guestPortRange | join("-")), .hostIP, (.hostPortRange | join("-")), .proto] | join(" ")' 2>/dev/null |
     awk '{ split($1, g, "-"); split($3, h, "-")
-      printf "%sguest %s -> %s:%s%s", sep, (g[1] == g[2]) ? g[1] : $1, $2, (h[1] == h[2]) ? h[1] : $3,
+      printf "%shost %s:%s -> guest %s%s", sep, $2, (h[1] == h[2]) ? h[1] : $3, (g[1] == g[2]) ? g[1] : $1,
         ($4 == "any" || $4 == "tcp") ? "" : " " $4
       sep = ", " }')
   echo "  - ports: ${ports:-none}"
@@ -943,24 +1018,49 @@ other_host_ports() {
   done
 }
 
-# bare_ports LIST: a plan's GUEST:HOST@IP list as GUEST:HOST, so the checks see only pairs.
+# bare_ports LIST: an [IP:]HOST:GUEST list as HOST:GUEST, so a port compares equal whatever its IP.
 bare_ports() {
-  printf '%s\n' "$1" | sed 's/@[^ ]*//g'
+  printf '%s\n' "$1" | awk '{ for (i = 1; i <= NF; i++) if (split($i, a, ":") == 3) $i = a[2] ":" a[3]; print }'
+}
+
+check_host_ip() {
+  printf '%s\n' "$1" |
+    awk -F. 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1; exit 0 } { exit 1 }' ||
+    die "host IP must be an IPv4 address such as 0.0.0.0: $1"
+}
+
+# public_ports LIST: the HOST:GUEST of each port bound to anything but 127.0.0.1.
+public_ports() {
+  for spec in $1; do
+    case $spec in
+      127.0.0.1:*:*) ;;
+      *:*:*) printf '%s ' "${spec#*:}" ;;
+    esac
+  done
 }
 
 check_ports() {
   taken=$(other_host_ports "$2")
+  own=$(bare_ports "$3")
   seen=
-  for pair in $1; do
-    case $pair in
-      *:*:* | *:) die "port must be GUEST:HOST: $pair" ;;
-      *:*) ;;
-      *) die "port must be GUEST:HOST: $pair" ;;
+  for spec in $1; do
+    pair=$spec
+    case $spec in
+      *:*:*:*) die "port must be [IP:]HOST:GUEST: $spec" ;;
+      *:*:*)
+        check_host_ip "${spec%%:*}"
+        pair=${spec#*:}
+        ;;
     esac
-    guest=${pair%%:*}
-    host=${pair#*:}
-    check_port "$guest"
+    case $pair in
+      :* | *:) die "port must be [IP:]HOST:GUEST: $spec" ;;
+      *:*) ;;
+      *) die "port must be [IP:]HOST:GUEST: $spec" ;;
+    esac
+    host=${pair%%:*}
+    guest=${pair#*:}
     check_port "$host"
+    check_port "$guest"
     for t in $seen; do
       [ "$t" != "$host" ] || die "host port $host is listed twice"
     done
@@ -968,7 +1068,7 @@ check_ports() {
     for t in $taken; do
       [ "$t" != "$host" ] || die "host port $host is already forwarded by another set"
     done
-    case " $3 " in
+    case " $own " in
       *" $pair "*) continue ;;
     esac
     if nc -z 127.0.0.1 "$host" >/dev/null 2>&1; then
@@ -1076,10 +1176,12 @@ render_set() {
         print "portForwards:"
         m = split(fwd, pairs, " ")
         for (i = 1; i <= m; i++) {
-          split(pairs[i], hp, ":")
-          print "- guestPort: " hp[1]
-          print "  hostPort: " hp[2]
-          print "  hostIP: 127.0.0.1"
+          np = split(pairs[i], hp, ":")
+          if (np == 3) { ip = hp[1]; host = hp[2]; guest = hp[3] }
+          else { ip = "127.0.0.1"; host = hp[1]; guest = hp[2] }
+          print "- guestPort: " guest
+          print "  hostPort: " host
+          print "  hostIP: " ip
         }
       }
       inpf = 1; n++; next
@@ -1136,7 +1238,7 @@ cmd_new() {
       d_cpus=$(set_value "$f" '.cpus')
       d_msize=$(set_value "$f" '.memory')
       d_disk=$(set_value "$f" '.disk')
-      d_ports=$(set_value "$f" '.portForwards[] | select(.guestPort and .hostPort) | (.guestPort | tostring) + ":" + (.hostPort | tostring)' | tr '\n' ' ')
+      d_ports=$(set_value "$f" ".portForwards[] | select(.guestPort and .hostPort) | $port_pair" | tr '\n' ' ')
       d_ports=${d_ports% }
     else
       warn "could not read the values in $f; asking without defaults"
@@ -1161,7 +1263,7 @@ cmd_new() {
   if [ "$have_ports" = 0 ]; then
     in_ports=$d_ports
     if [ -t 0 ]; then
-      ask_valid "Ports to forward as GUEST:HOST, space-separated (Enter for none)" "$d_ports" check_ports "$f" "$d_ports"
+      ask_valid "Ports to forward as [IP:]HOST:GUEST, space-separated (Enter for none)" "$d_ports" check_ports "$f" "$d_ports"
       in_ports=$answer
     fi
   fi
@@ -1186,6 +1288,8 @@ cmd_new() {
   # Backstop: flag values get their first check here.
   check_ports "$in_ports" "$f" "$d_ports"
   check_memory_map "$in_memory" "$names"
+  public=$(public_ports "$in_ports")
+  [ -z "$public" ] || warn "ports ${public% } listen beyond 127.0.0.1, so other machines can reach the VM through them; the VM holds the agent's credentials"
   check_cpus "$cpus"
   check_size memory-size "$msize"
   check_size disk "$disk"
@@ -1204,7 +1308,7 @@ cmd_new() {
   mv "$tmp" "$f"
   echo "vm: wrote $f"
   if [ -n "$(state "$name")" ]; then
-    warn "$name already has a VM; the new file applies only after 'vm delete $name' then 'vm up $name'"
+    warn "$name already has a VM; 'vm update $name' applies cpus, memory, disk, ports and params, and 'vm reset $name' applies the rest"
   else
     echo "vm: next, run 'vm up $name'"
   fi

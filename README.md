@@ -38,7 +38,7 @@ to share, builds the file from [examples/sets/example.yaml](examples/sets/exampl
 the answers before it writes anything: repo URLs, ports (including clashes with other sets and with
 what is listening on the host) and sizes. Each flag skips its prompt (`vm help` lists them), so it
 also runs without a terminal: `vm new api --repo https://github.com/<owner>/<repo>.git --port
-3000:3001`. An answer typed at a prompt is checked at once and asked again if it is wrong; a bad
+3001:3000` (host port, then guest port, as in `docker -p`). An answer typed at a prompt is checked at once and asked again if it is wrong; a bad
 flag value fails the command. It stops after writing the file; run `vm up <name>` when you are ready. You can also
 copy the example by hand.
 
@@ -54,19 +54,34 @@ Lima copies the merged config when it creates the VM, so an edit to the set does
 existing VM by itself. `vm up` warns about each change, such as
 `portForwards: 8096:8096 -> 6262:6262`.
 
-`vm update <name>` applies `cpus`, `memory`, `disk` (grow only) and `portForwards` to the existing
-VM and keeps its clones, tokens and Claude memory. It checks the new values first, shows the
+`vm update <name>` applies `cpus`, `memory`, `disk` (grow only), `portForwards` and the `REPOS` and
+`MEMORY` params to the existing VM and keeps its clones, tokens and Claude memory. It checks the new values first, shows the
 change, and asks before it stops a running VM (`--force` skips the question), then restarts it. A
 disk cannot shrink, so a smaller `disk` is skipped with a warning. Everything else needs
-`vm reset <name>`, which `vm update` and `vm up` name in their warnings: other keys in the set
-(including `param`, so `REPOS` and `MEMORY`), `base.yaml` and `provision/`. `vm up` saves a copy
+`vm reset <name>`, which `vm update` and `vm up` name in their warnings: other keys in the set,
+`base.yaml` and `provision/`. `vm up` saves a copy
 of the set in the VM's Lima folder (`kancha-set.yaml`) to tell them apart. A VM made before that
 has no copy, so it only gets a warning that the set file changed.
+
+A repo added to `REPOS` is cloned when the VM starts again. A repo removed from it stays in the VM,
+untracked; delete its folder yourself. Provisioning runs once, so `vm up` writes the VM's repo list
+and memory map from the VM's own copy of the params each time it starts.
 
 List repos in `param: REPOS` as space-separated `https://` URLs. Forward only the ports you need,
 bound to `127.0.0.1`, on host ports that don't collide with your own dev stack (guest 3000 to host
 3001). Every other guest port is refused on the host. Reach a database from inside the VM, or with
 an `ssh -L` tunnel.
+
+To reach a port from other machines, put an IP in front: `--port 0.0.0.0:3001:3000` for every
+interface, or one interface's address, such as a Tailscale IP. In the set file that is `hostIP`. `vm new` warns
+when it writes one, and replacing a set keeps each port's IP. The VM holds the agent's credentials,
+so prefer a tunnel or a single interface to `0.0.0.0` on a network you do not trust.
+
+On macOS the application firewall can also block incoming connections to the `limactl` binary that
+listens on the port. The connection opens and then resets, and Lima's log shows nothing. `vm up`
+and `vm update` check for this and print the fix:
+`sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp <path>`. The rule is per path
+and the path holds the Lima version, so repeat it after `brew upgrade lima`.
 
 ## Repos
 
