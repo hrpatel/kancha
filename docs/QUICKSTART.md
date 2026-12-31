@@ -56,5 +56,5 @@ Then type `vm-demo` to confirm.
 
 ## Next steps
 
-To use your own repos, run `vm new <set> --repo <https URL>`, then read the
-[README](../README.md#sets). Private repos need a token. See [Tokens](../README.md#tokens).
+To use your own repos, run `vm new <set> --repo <https URL>`, then read
+[Sets](SETS.md). Private repos need a token. See [Tokens](VM.md#tokens).

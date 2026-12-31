@@ -1,6 +1,6 @@
 # kancha plan
 
-What is left to build. Shipped parts move to the [README](../README.md) (usage) or [DESIGN](DESIGN.md) (rationale) and leave this file.
+What is left to build. Shipped parts move to the [README](../README.md) or [SETS](SETS.md) and [VM](VM.md) (usage), or [DESIGN](DESIGN.md) (rationale), and leave this file.
 
 All layers have shipped. What remains below can move to GitHub issues, and then this file goes.
 
