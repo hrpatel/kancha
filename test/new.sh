@@ -62,6 +62,18 @@ valid() {
 
 ok "example.yaml shape is what vm new expects" "$vm" new shape --repo "$repo"
 valid shape "default set merges and validates"
+ok "a port on all interfaces" "$vm" new pub --repo "$repo" --port 3000:3901@0.0.0.0 --port 4000:3902 --port 5000:3903@127.0.0.1
+if grep -q "listen beyond 127.0.0.1" "$work/out"; then pass "a public port is called out"; else flunk "a public port is called out"; fi
+valid pub "set with a public port merges and validates"
+has pub "  hostIP: 0.0.0.0" "the IP is written"
+loopback=$(grep -c '^  hostIP: 127.0.0.1' "$KANCHA_SETS/pub.yaml")
+if [ "$loopback" = 2 ]; then pass "the other ports stay on 127.0.0.1"; else flunk "the other ports stay on 127.0.0.1 (got $loopback)"; fi
+bad "a hostname is not a host IP" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@localhost
+bad "an octet over 255" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@999.1.1.1
+bad "a short address" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@1.2.3
+bad "an empty IP" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@
+ok "replace keeps each port's IP" "$vm" new pub --replace --repo "$repo"
+has pub "  hostIP: 0.0.0.0" "the old IP is the default on replace"
 ok "ports, memory, resources by flag" "$vm" new full --repo "$repo" --repo https://gitlab.example.com/g/lib.git \
   --port 3000:3101 --port 5173:5174 --memory app="$HOME/src/app" --cpus 4 --memory-size 8GiB --disk 80GiB
 valid full "set with ports and memory merges and validates"
