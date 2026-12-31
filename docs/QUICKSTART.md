@@ -29,7 +29,7 @@ Install `vm` as described in the [README](../README.md#install), then check it r
 ## Work in the VM
 
 1. Open a shell in the VM: `vm ssh vm-demo`. The shell starts in a home directory that is not
-   yours. The repo is at `~/kancha`, and mise installed its tools. Run its tests with
+   yours. The repo is at `~/kancha`, and mise installed its tools. Run its shellcheck with
    `cd ~/kancha && mise run test`.
 2. In `~/kancha`, run `claude` to log in to Claude Code. It prints a URL to approve in your host
    browser. Your host's Claude config (`CLAUDE.md`, settings, skills, plugins) is already in the

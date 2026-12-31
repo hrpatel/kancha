@@ -5,4 +5,10 @@ shellcheck = "0.11.0"
 run = "true"
 
 [tasks.test]
+description = "shellcheck; runs anywhere, including inside a VM"
 run = "shellcheck vm test/*.sh provision/*.sh"
+
+[tasks.check]
+description = "What CI runs: shellcheck, then test/new.sh and test/update.sh (needs limactl, expect and nc)"
+depends = ["test"]
+run = ["test/new.sh", "test/update.sh"]

@@ -161,6 +161,11 @@ VM deletes its only copy of each token; revoke them or let them expire.
 
 ## Tests
 
+Run `mise run check` on the host. It is what CI runs: shellcheck, then `test/new.sh` and
+`test/update.sh`, which need `limactl`, `expect` and `nc` and touch no real VM. `mise run test`
+runs shellcheck alone and works anywhere, including inside a VM. The other scripts need a running
+VM, and `test/forge.sh` writes to a remote, so run those on purpose.
+
 - `test/update.sh` runs `vm update` against fake VMs: Lima's own `edit` and `yq` work on a
   `lima.yaml` in a temporary folder, and every other `limactl` call only logs. It needs `limactl`
   and, for the prompts, `expect`. It touches no real VM.
