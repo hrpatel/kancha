@@ -45,7 +45,7 @@ writes one and `vm up <name>` builds its VM. Three things catch people out:
 
 ## Tests
 
-`mise run check` is what CI runs: shellcheck, then `test/new.sh` and `test/update.sh`, which need
+`mise run check` is what CI runs: shellcheck, `shfmt -d`, then `test/new.sh` and `test/update.sh`, which need
 `limactl`, `expect` and `nc` and touch no real VM. `mise run test` runs shellcheck alone and works
 anywhere, including inside a VM. The other scripts need a running VM, and `test/forge.sh` writes to
 a remote, so run those on purpose.

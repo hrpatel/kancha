@@ -25,6 +25,9 @@ jobs:
       - name: shellcheck
         run: mise run test
 
+      - name: shfmt
+        run: mise run fmt-check
+
       - name: Provision pins resolve
         run: |
           pins=$(grep -oE '\b(glab|gh|node)@[0-9]+\.[0-9]+\.[0-9]+' provision/user.sh)
