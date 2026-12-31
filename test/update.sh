@@ -141,7 +141,7 @@ check() {
 }
 
 # In sync.
-mkvm sync Running --port 3000:3401
+mkvm sync Running --port 3401:3000
 upd sync
 check "$rc" 0 "in sync exits 0"
 says "already has the cpus, memory, disk, ports and params" "in sync says so"
@@ -154,11 +154,11 @@ check "$rc" 1 "no VM fails"
 says "has no VM" "no VM says so"
 
 # A running VM, no terminal, no --force.
-mkvm run Running --port 3000:3402
-edit_set run --port 3000:3403
+mkvm run Running --port 3402:3000
+edit_set run --port 3403:3000
 upd run
 check "$rc" 1 "running VM without a terminal or --force fails"
-says "portForwards: 3000:3402 -> 3000:3403" "the plan shows the old and new ports"
+says "portForwards: 3402:3000 -> 3403:3000" "the plan shows the old and new ports"
 says "pass --force" "it says how to proceed"
 no_calls "nothing is stopped without consent"
 
@@ -172,26 +172,26 @@ says "already has the cpus, memory, disk, ports and params" "drift is cleared af
 if grep -q "changed in keys" "$work/out"; then flunk "no residual drift after the update"; else pass "no residual drift after the update"; fi
 
 # Forwards that only changed order are not a change, unless order can matter.
-mkvm order Running --port 3000:3601 --port 4000:3602
-edit_set order --port 4000:3602 --port 3000:3601
+mkvm order Running --port 3601:3000 --port 3602:4000
+edit_set order --port 3602:4000 --port 3601:3000
 upd order
 check "$rc" 0 "a reordered port list exits 0"
 says "already has the cpus, memory, disk, ports and params" "a reordered port list is not a change"
 no_calls "a reordered port list touches nothing"
-edit_set order --port 4000:3602 --port 3000:3603
+edit_set order --port 3602:4000 --port 3603:3000
 upd order
-says "portForwards: 3000:3601 4000:3602 -> 4000:3602 3000:3603" "a reorder with a real change is reported"
-mkvm same Running --port 3000:3611 --port 3000:3612
-edit_set same --port 3000:3612 --port 3000:3611
+says "portForwards: 3601:3000 3602:4000 -> 3602:4000 3603:3000" "a reorder with a real change is reported"
+mkvm same Running --port 3611:3000 --port 3612:3000
+edit_set same --port 3612:3000 --port 3611:3000
 upd same
 says "portForwards" "reordering rules for one guest port is a change"
 
 # A change of hostIP alone shows in the plan and is applied.
-mkvm hip Running --port 3000:3701
+mkvm hip Running --port 3701:3000
 sed 's/hostIP: 127.0.0.1/hostIP: 0.0.0.0/' "$KANCHA_SETS/hip.yaml" >"$work/h.yaml" && mv "$work/h.yaml" "$KANCHA_SETS/hip.yaml"
 upd hip --force
 check "$rc" 0 "a hostIP change updates"
-says "portForwards: 3000:3701 -> 3000:3701@0.0.0.0" "the plan shows the new hostIP"
+says "portForwards: 3701:3000 -> 0.0.0.0:3701:3000" "the plan shows the new hostIP"
 check "$(vmval hip '.portForwards[0].hostIP')" 0.0.0.0 "the VM has the new hostIP"
 upd hip
 says "already has the cpus, memory, disk, ports and params" "hostIP drift is cleared after the update"
@@ -218,14 +218,14 @@ upd res
 says "a disk cannot shrink, so only 'vm reset res' applies it" "the shrink stays reported as drift"
 
 # Validation happens before anything is stopped.
-mkvm neighbor Stopped --port 3000:3501
-mkvm clash Running --port 3000:3502
+mkvm neighbor Stopped --port 3501:3000
+mkvm clash Running --port 3502:3000
 sed 's/hostPort: 3502/hostPort: 3501/' "$KANCHA_SETS/clash.yaml" >"$work/c.yaml" && mv "$work/c.yaml" "$KANCHA_SETS/clash.yaml"
 upd clash --force
 check "$rc" 1 "a port used by another set fails"
 says "already forwarded by another set" "it says why"
 no_calls "nothing is stopped when validation fails"
-edit_set clash --port 3000:3502
+edit_set clash --port 3502:3000
 sed 's/^cpus: .*/cpus: -1/' "$KANCHA_SETS/clash.yaml" >"$work/c.yaml" && mv "$work/c.yaml" "$KANCHA_SETS/clash.yaml"
 upd clash --force
 says "cpus must be a whole number" "bad cpus fails"
@@ -235,7 +235,7 @@ upd clash --force
 check "$rc" 1 "an unreadable set fails"
 says "cannot read" "an unreadable set says so"
 no_calls "nothing is stopped for an unreadable set"
-edit_set clash --port 3000:3502 --disk 20GiB
+edit_set clash --port 3502:3000 --disk 20GiB
 upd clash --force
 no_calls "a skipped shrink alone changes nothing"
 
@@ -316,7 +316,7 @@ check "$rc" 1 "a memory entry for a repo outside the set fails"
 no_calls "nothing is stopped for a bad memory map"
 
 # A port open to other machines: the firewall warning comes from vm up.
-mkvm fwt Running --port 3000:3801@0.0.0.0
+mkvm fwt Running --port 0.0.0.0:3801:3000
 "$vm" up fwt </dev/null >"$work/out" 2>&1
 says "blocks incoming connections" "a blocked firewall is reported"
 says "--unblockapp" "the command to allow it is printed"

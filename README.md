@@ -38,7 +38,7 @@ to share, builds the file from [examples/sets/example.yaml](examples/sets/exampl
 the answers before it writes anything: repo URLs, ports (including clashes with other sets and with
 what is listening on the host) and sizes. Each flag skips its prompt (`vm help` lists them), so it
 also runs without a terminal: `vm new api --repo https://github.com/<owner>/<repo>.git --port
-3000:3001`. An answer typed at a prompt is checked at once and asked again if it is wrong; a bad
+3001:3000` (host port, then guest port, as in `docker -p`). An answer typed at a prompt is checked at once and asked again if it is wrong; a bad
 flag value fails the command. It stops after writing the file; run `vm up <name>` when you are ready. You can also
 copy the example by hand.
 
@@ -72,8 +72,8 @@ bound to `127.0.0.1`, on host ports that don't collide with your own dev stack (
 3001). Every other guest port is refused on the host. Reach a database from inside the VM, or with
 an `ssh -L` tunnel.
 
-To reach a port from other machines, give it an IP: `--port 3000:3001@0.0.0.0` for every interface,
-or one interface's address, such as a Tailscale IP. In the set file that is `hostIP`. `vm new` warns
+To reach a port from other machines, put an IP in front: `--port 0.0.0.0:3001:3000` for every
+interface, or one interface's address, such as a Tailscale IP. In the set file that is `hostIP`. `vm new` warns
 when it writes one, and replacing a set keeps each port's IP. The VM holds the agent's credentials,
 so prefer a tunnel or a single interface to `0.0.0.0` on a network you do not trust.
 

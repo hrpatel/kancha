@@ -45,8 +45,8 @@ Sets are read from \$KANCHA_SETS (default ~/.config/kancha/sets).
 
 new options (each one skips its prompt):
   --repo URL               https:// repo to clone; repeatable
-  --port GUEST:HOST[@IP]   forward a guest port to HOST on IP (default 127.0.0.1); repeatable.
-                           Use @0.0.0.0 to reach the port from other machines
+  --port [IP:]HOST:GUEST   forward guest port GUEST to HOST on IP (default 127.0.0.1); repeatable.
+                           Use 0.0.0.0:HOST:GUEST to reach the port from other machines
   --memory REPO=PATH       share Claude memory with the host checkout PATH; repeatable
   --cpus N                 default 2
   --memory-size SIZE       default 4GiB
@@ -489,7 +489,7 @@ trust_repos() {
 # port used once. Then the rules are sorted first, and a reorder is not a change.
 # shellcheck disable=SC2016
 port_json='.portForwards as $all | ($all | .[:-1]) as $rules | ($all | .[-1]) as $last | (if ($last.ignore == true) and (($rules | map(select(.ignore == true)) | length) == 0) and (($rules | map(.guestPortRange | .[1] - .[0]) | map(select(. != 0)) | length) == 0) and (($rules | map(.guestPort) | unique | length) == ($rules | length)) then (($rules | sort_by(.guestPort)) + [$last]) else $all end) | to_json(0)'
-port_pair='(.guestPort | tostring) + ":" + (.hostPort | tostring) + (if (.hostIP // "127.0.0.1") == "127.0.0.1" then "" else "@" + .hostIP end)'
+port_pair='(if (.hostIP // "127.0.0.1") == "127.0.0.1" then "" else .hostIP + ":" end) + (.hostPort | tostring) + ":" + (.guestPort | tostring)'
 port_summary="([.portForwards[] | select(.guestPort and .hostPort) | $port_pair] | join(\" \"))"
 applied_keys=".cpus, .memory, .disk, ($port_json), $port_summary, (.param.REPOS // \"\"), (.param.MEMORY // \"\")"
 # The provision scripts embed the params, so a param change alters them. Changes to provision/ are
@@ -1018,9 +1018,9 @@ other_host_ports() {
   done
 }
 
-# bare_ports LIST: a GUEST:HOST[@IP] list as GUEST:HOST, so a port compares equal whatever its IP.
+# bare_ports LIST: an [IP:]HOST:GUEST list as HOST:GUEST, so a port compares equal whatever its IP.
 bare_ports() {
-  printf '%s\n' "$1" | sed 's/@[^ ]*//g'
+  printf '%s\n' "$1" | awk '{ for (i = 1; i <= NF; i++) if (split($i, a, ":") == 3) $i = a[2] ":" a[3]; print }'
 }
 
 check_host_ip() {
@@ -1029,12 +1029,12 @@ check_host_ip() {
     die "host IP must be an IPv4 address such as 0.0.0.0: $1"
 }
 
-# public_ports LIST: the GUEST:HOST of each port bound to anything but 127.0.0.1.
+# public_ports LIST: the HOST:GUEST of each port bound to anything but 127.0.0.1.
 public_ports() {
   for spec in $1; do
     case $spec in
-      *@127.0.0.1) ;;
-      *@*) printf '%s ' "${spec%%@*}" ;;
+      127.0.0.1:*:*) ;;
+      *:*:*) printf '%s ' "${spec#*:}" ;;
     esac
   done
 }
@@ -1044,19 +1044,23 @@ check_ports() {
   own=$(bare_ports "$3")
   seen=
   for spec in $1; do
-    pair=${spec%%@*}
+    pair=$spec
     case $spec in
-      *@*) check_host_ip "${spec#*@}" ;;
+      *:*:*:*) die "port must be [IP:]HOST:GUEST: $spec" ;;
+      *:*:*)
+        check_host_ip "${spec%%:*}"
+        pair=${spec#*:}
+        ;;
     esac
     case $pair in
-      *:*:* | *:) die "port must be GUEST:HOST[@IP]: $spec" ;;
+      :* | *:) die "port must be [IP:]HOST:GUEST: $spec" ;;
       *:*) ;;
-      *) die "port must be GUEST:HOST[@IP]: $spec" ;;
+      *) die "port must be [IP:]HOST:GUEST: $spec" ;;
     esac
-    guest=${pair%%:*}
-    host=${pair#*:}
-    check_port "$guest"
+    host=${pair%%:*}
+    guest=${pair#*:}
     check_port "$host"
+    check_port "$guest"
     for t in $seen; do
       [ "$t" != "$host" ] || die "host port $host is listed twice"
     done
@@ -1172,11 +1176,11 @@ render_set() {
         print "portForwards:"
         m = split(fwd, pairs, " ")
         for (i = 1; i <= m; i++) {
-          split(pairs[i], hp, ":")
-          ip = "127.0.0.1"
-          if (index(hp[2], "@")) { split(hp[2], at, "@"); hp[2] = at[1]; ip = at[2] }
-          print "- guestPort: " hp[1]
-          print "  hostPort: " hp[2]
+          np = split(pairs[i], hp, ":")
+          if (np == 3) { ip = hp[1]; host = hp[2]; guest = hp[3] }
+          else { ip = "127.0.0.1"; host = hp[1]; guest = hp[2] }
+          print "- guestPort: " guest
+          print "  hostPort: " host
           print "  hostIP: " ip
         }
       }
@@ -1259,7 +1263,7 @@ cmd_new() {
   if [ "$have_ports" = 0 ]; then
     in_ports=$d_ports
     if [ -t 0 ]; then
-      ask_valid "Ports to forward as GUEST:HOST[@IP], space-separated (Enter for none)" "$d_ports" check_ports "$f" "$d_ports"
+      ask_valid "Ports to forward as [IP:]HOST:GUEST, space-separated (Enter for none)" "$d_ports" check_ports "$f" "$d_ports"
       in_ports=$answer
     fi
   fi

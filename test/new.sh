@@ -62,20 +62,21 @@ valid() {
 
 ok "example.yaml shape is what vm new expects" "$vm" new shape --repo "$repo"
 valid shape "default set merges and validates"
-ok "a port on all interfaces" "$vm" new pub --repo "$repo" --port 3000:3901@0.0.0.0 --port 4000:3902 --port 5000:3903@127.0.0.1
+ok "a port on all interfaces" "$vm" new pub --repo "$repo" --port 0.0.0.0:3901:3000 --port 3902:4000 --port 127.0.0.1:3903:5000
 if grep -q "listen beyond 127.0.0.1" "$work/out"; then pass "a public port is called out"; else flunk "a public port is called out"; fi
 valid pub "set with a public port merges and validates"
 has pub "  hostIP: 0.0.0.0" "the IP is written"
 loopback=$(grep -c '^  hostIP: 127.0.0.1' "$KANCHA_SETS/pub.yaml")
 if [ "$loopback" = 2 ]; then pass "the other ports stay on 127.0.0.1"; else flunk "the other ports stay on 127.0.0.1 (got $loopback)"; fi
-bad "a hostname is not a host IP" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@localhost
-bad "an octet over 255" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@999.1.1.1
-bad "a short address" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@1.2.3
-bad "an empty IP" "host IP must be" "$vm" new pubx --repo "$repo" --port 3000:3904@
+bad "a hostname is not a host IP" "host IP must be" "$vm" new pubx --repo "$repo" --port localhost:3904:3000
+bad "an octet over 255" "host IP must be" "$vm" new pubx --repo "$repo" --port 999.1.1.1:3904:3000
+bad "a short address" "host IP must be" "$vm" new pubx --repo "$repo" --port 1.2.3:3904:3000
+bad "an empty IP" "host IP must be" "$vm" new pubx --repo "$repo" --port :3904:3000
+bad "too many fields" "must be \[IP:\]HOST:GUEST" "$vm" new pubx --repo "$repo" --port 0.0.0.0:3904:3000:1
 ok "replace keeps each port's IP" "$vm" new pub --replace --repo "$repo"
 has pub "  hostIP: 0.0.0.0" "the old IP is the default on replace"
 ok "ports, memory, resources by flag" "$vm" new full --repo "$repo" --repo https://gitlab.example.com/g/lib.git \
-  --port 3000:3101 --port 5173:5174 --memory app="$HOME/src/app" --cpus 4 --memory-size 8GiB --disk 80GiB
+  --port 3101:3000 --port 5174:5173 --memory app="$HOME/src/app" --cpus 4 --memory-size 8GiB --disk 80GiB
 valid full "set with ports and memory merges and validates"
 has full 'REPOS: "https://github.com/acme/app.git https://gitlab.example.com/g/lib.git"' "both repos written"
 has full '  MEMORY: "app=' "memory written"
@@ -90,11 +91,11 @@ bad "no repo and no terminal" "repo URL is required" "$vm" new norepo
 bad "http repo URL" "https://host/path" "$vm" new x1 --repo http://github.com/a/b.git
 bad "odd characters in repo URL" "unexpected characters" "$vm" new x2 --repo 'https://github.com/a/b;rm'
 bad "two repos with one name" "would clone to the same folder" "$vm" new x3 --repo https://github.com/a/app.git --repo https://github.com/b/app.git
-bad "port not GUEST:HOST" "GUEST:HOST" "$vm" new x4 --repo "$repo" --port 3000
+bad "port not HOST:GUEST" "HOST:GUEST" "$vm" new x4 --repo "$repo" --port 3000
 bad "port not a number" "must be a number" "$vm" new x5 --repo "$repo" --port 3000:abc
-bad "port out of range" "out of range" "$vm" new x6 --repo "$repo" --port 3000:70000
-bad "host port listed twice" "listed twice" "$vm" new x7 --repo "$repo" --port 3000:3300 --port 4000:3300
-bad "host port used by another set" "already forwarded by another set" "$vm" new x8 --repo "$repo" --port 3000:3101
+bad "port out of range" "out of range" "$vm" new x6 --repo "$repo" --port 70000:3000
+bad "host port listed twice" "listed twice" "$vm" new x7 --repo "$repo" --port 3300:3000 --port 3300:4000
+bad "host port used by another set" "already forwarded by another set" "$vm" new x8 --repo "$repo" --port 3101:3000
 bad "memory entry without a path" "REPO=PATH" "$vm" new x9 --repo "$repo" --memory app
 bad "memory repo not in the set" "not in the set" "$vm" new x10 --repo "$repo" --memory other=/tmp/x
 bad "memory path relative" "absolute or start with" "$vm" new x11 --repo "$repo" --memory app=src/app
@@ -109,7 +110,7 @@ if command -v nc >/dev/null 2>&1; then
   nc -l 127.0.0.1 "$port" >/dev/null 2>&1 &
   nc_pid=$!
   sleep 1
-  bad "host port already listening" "already in use" "$vm" new busy --repo "$repo" --port "3000:$port"
+  bad "host port already listening" "already in use" "$vm" new busy --repo "$repo" --port "$port:3000"
   kill "$nc_pid" 2>/dev/null
   nc_pid=
 fi
@@ -123,7 +124,7 @@ has full "  hostPort: 3101" "replace keeps the old ports by default"
 n=$(find "$KANCHA_SETS" -name 'full.yaml.*.bak' | wc -l | tr -d ' ')
 if [ "$n" = 1 ]; then pass "one backup written"; else flunk "one backup written ($n)"; fi
 if grep -q 'gitlab.example.com' "$KANCHA_SETS"/full.yaml.*.bak 2>/dev/null; then pass "backup holds the old repos"; else flunk "backup holds the old repos"; fi
-ok "replace can keep own ports" "$vm" new full --replace --repo "$repo" --port 3000:3101
+ok "replace can keep own ports" "$vm" new full --replace --repo "$repo" --port 3101:3000
 valid full "replaced set merges and validates"
 ok "ls ignores backups" sh -c "'$vm' ls | grep -c '\\.bak' | grep -qx 0"
 
@@ -133,7 +134,7 @@ if command -v expect >/dev/null 2>&1; then
 set timeout 20
 spawn $vm new talk
 expect "Repo URLs" { send "$repo\r" } timeout { exit 1 }
-expect "Ports to forward" { send "8080:8081\r" } timeout { exit 1 }
+expect "Ports to forward" { send "8081:8080\r" } timeout { exit 1 }
 expect "Claude memory" { send "\r" } timeout { exit 1 }
 expect "wrote" { } timeout { exit 1 }
 expect eof
@@ -187,8 +188,8 @@ expect "Repo URLs" { send "http://github.com/a/b.git\r" } timeout { exit 1 }
 expect "https://host/path" { } timeout { exit 2 }
 expect "Repo URLs" { send "$repo\r" } timeout { exit 3 }
 expect "Ports to forward" { send "3000\r" } timeout { exit 4 }
-expect "GUEST:HOST" { } timeout { exit 5 }
-expect "Ports to forward" { send "3000:3401\r" } timeout { exit 6 }
+expect "HOST:GUEST" { } timeout { exit 5 }
+expect "Ports to forward" { send "3401:3000\r" } timeout { exit 6 }
 expect "Claude memory" { send "other=/tmp/x\r" } timeout { exit 7 }
 expect "not in the set" { } timeout { exit 8 }
 expect "Claude memory" { send "app=/tmp/app\r" } timeout { exit 9 }
